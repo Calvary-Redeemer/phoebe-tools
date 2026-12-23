@@ -75,8 +75,11 @@ class FakeSite:
         if path == "/api/signin":
             self.signed_in = request.post_data_json["password"] == self.password
             return route.fulfill(json={"ok": self.signed_in})
-        if path.endswith("/login") or not self.signed_in:
-            return route.fulfill(content_type="text/html", body=LOGIN)
+        if path.endswith("/login"):
+            body = "<h1>Dashboard</h1>" if self.signed_in else LOGIN
+            return route.fulfill(content_type="text/html", body=body)
+        if not self.signed_in:           # as ChurchCo does: no redirect to the sign-in page
+            return route.fulfill(content_type="text/html", body="<h1>So Sorry</h1><p>There's nothing here.</p>")
         page = path.rsplit("/", 1)[-1].removeprefix("id-")
         return route.fulfill(content_type="text/html", body=self._editor_page(page))
 
@@ -89,7 +92,7 @@ class FakeSite:
 
 LOGIN = """<label>Email address<input id=e></label><label>Password<input id=p type=password></label>
 <label><input type=checkbox> Remember me for 30 days</label><button id=b>Sign in</button>
-<script>if(!location.pathname.endsWith('/login'))history.replaceState(0,'','/admin/login?to='+location.pathname)
+<script>
 b.onclick=async()=>{const r=await (await fetch('/api/signin',{method:'POST',body:JSON.stringify({password:p.value})})).json();
 if(r.ok)location.href='/admin'}</script>"""
 

@@ -76,14 +76,26 @@ class Site:
         self.page.goto(url, wait_until="domcontentloaded")
         editor = self.page.locator("[data-editor-block]").first
         sign_in = self.page.get_by_role("button", name="Sign in", exact=True)
-        editor.or_(sign_in).first.wait_for(state="attached")
-        if sign_in.count():
-            self._sign_in()
-            self.page.goto(url, wait_until="domcontentloaded")
+        # Signed out, ChurchCo shows "There's nothing here" at this address instead of asking to sign in.
+        nothing = self.page.get_by_text(re.compile(r"There.s nothing here"))
         try:
+            editor.or_(sign_in).or_(nothing).first.wait_for(state="attached")
+            if not editor.count():
+                if not sign_in.count():
+                    self.page.goto(self.settings["editor"] + "/admin/login", wait_until="domcontentloaded")
+                    sign_in.wait_for(state="attached")    # never comes if already signed in
+                self._reject_cookies()
+                self._sign_in()
+                self.page.goto(url, wait_until="domcontentloaded")
             editor.wait_for(state="attached")
+        except LayoutChanged:
+            raise
         except Exception as exc:
-            raise LayoutChanged(f"The {key} editor didn't open.") from exc
+            raise LayoutChanged(f"The {key} editor didn't open. This login may not be allowed "
+                                "to edit that page.") from exc
+        self._reject_cookies()
+
+    def _reject_cookies(self) -> None:
         reject = self.page.get_by_role("button", name="Reject All")
         if reject.count():
             reject.first.click()
