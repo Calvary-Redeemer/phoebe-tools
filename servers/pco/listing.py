@@ -200,14 +200,22 @@ def _agree(what: str, was: str, now: str, sources: str) -> dict:
 
 
 def check_listing(today: date, sunday: date, detail: dict | None, previous_series: str | None,
-                  sermons: list[dict], conv: Conventions) -> dict:
+                  sermons: list[dict], conv: Conventions, propose=None) -> dict:
     """Compare Sunday's listing with Sunday's plan. Returns the findings, the fixes the listing
-    should get, and the post as it reads before anything is changed."""
+    should get, and the post as it reads before anything is changed.
+
+    One change is never made on Phoebe's own: giving a passage to a title that has none. That
+    comes back as `proposal`, the exact change for a person to approve. `propose`, when given,
+    is called with (kind, about, changes) and returns the code a ✅ approves, or None when the
+    ✅ gate is off; a scheduled run passes it, a question in chat does not."""
     iso = sunday.isoformat()
     result: dict = {"sunday": iso, "run_day": f"{today:%A}", "fix_listings": conv.fix_listings,
                     "sermon_id": None, "listing": None, "findings": [], "fixes": []}
 
-    def finish(findings: list[Finding], fixes: list[Fix] = ()) -> dict:
+    def finish(findings: list[Finding], fixes: list[Fix] = (), proposal: dict | None = None) -> dict:
+        if proposal:
+            code = propose(proposal["kind"], proposal["about"], proposal["changes"]) if propose else None
+            result["proposal"] = {**proposal, "code": code}
         result["findings"] = [asdict(f) for f in findings]
         result["fixes"] = [asdict(f) for f in fixes]
         result["matches"] = result["listing"] is not None and not fixes and all(f.ok for f in findings)
@@ -231,6 +239,7 @@ def check_listing(today: date, sunday: date, detail: dict | None, previous_serie
     title_src, item_src = says["plan_title"], says["sermon_item"]
     fixes: list[Fix] = []
     title_parts: list[dict] = []
+    proposal: dict | None = None
 
     # passage: compared even when the listing title isn't in form, changed only when it is
     listed_passage = _passage_text(in_form.group("passage")) if in_form else (find_passage(full_title) or "")
@@ -244,17 +253,32 @@ def check_listing(today: date, sunday: date, detail: dict | None, previous_serie
     if outcome == "fix" and in_form:
         new_passage = with_colons(title_src["passage"])
         title_parts.append(_agree("the passage", listed_passage, new_passage, "the plan title and sermon item"))
-    elif outcome == "fix":
+    elif outcome == "fix" and listed_passage:
         findings.append(Finding(iso, "listing_passage_mismatch",
                                 f"the listing says \"{listed_passage}\"; the plan title and sermon item both "
                                 f"say \"{with_colons(title_src['passage'])}\"."))
+    elif outcome == "fix":
+        # No passage anywhere in the title. When the title is exactly the sermon title both
+        # Planning Center places give, the fix is known: put their passage in front of it.
+        wanted = with_colons(title_src["passage"])
+        findings.append(Finding(iso, "listing_no_passage",
+                                f"the title has no passage. The plan title and sermon item both say \"{wanted}\"."))
+        if (full_title and _same_title(title_src["title"], item_src["title"])
+                and _same_title(full_title, title_src["title"])):
+            changes = [{"system": "sermonaudio", "sermon_id": str(listing.get("sermon_id") or ""), "sunday": iso,
+                        "field": "fullTitle", "old": full_title, "new": f"{wanted} | {title_src['title']}"}]
+            if not (listing.get("bible_text") or "").strip() and passage_key(wanted):
+                changes.append({**changes[0], "field": "bibleText", "old": "", "new": wanted})
+            proposal = {"kind": "listing_add_passage", "about": f"SermonAudio listing for {iso}", "changes": changes}
     elif in_form and mixed_reference(listed_passage):
         new_passage = with_colons(listed_passage)
         title_parts.append({"kind": "punctuation", "what": "the passage", "was": listed_passage, "now": new_passage})
 
     # sermon title
     new_title = None
-    if not in_form:
+    if not in_form and proposal:
+        pass                                    # said once already, with what would fix it
+    elif not in_form:
         findings.append(Finding(iso, "listing_title_format",
                                 f"the listing's title isn't in the form Passage | Sermon Title: \"{full_title}\"."))
     else:
@@ -332,4 +356,4 @@ def check_listing(today: date, sunday: date, detail: dict | None, previous_serie
             findings.append(Finding(iso, "listing_series_unchanged",
                                     f"Planning Center starts a new series this Sunday (\"{says['series']}\"), but "
                                     f"the listing is still in \"{series}\"."))
-    return finish(findings, fixes)
+    return finish(findings, fixes, proposal)

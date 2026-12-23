@@ -46,6 +46,16 @@ def part_sentence(part: dict, done: bool) -> str:
     return f"{what} {says} \"{was}\", the passage the title had; {tail}."
 
 
+PROPOSED_BY = {"listing_add_passage": ("listing_no_passage",)}     # kind of change -> the finding it answers
+_SET = {"fullTitle": "change the title to", "bibleText": "set the Bible text to", "speakerName": "change the speaker to"}
+
+
+def ask_line(proposal: dict) -> str:
+    """The line a person approves: what Phoebe will do, and the proposal's code."""
+    steps = [f"{_SET[c['field']]} \"{c['new']}\"" for c in proposal.get("changes") or [] if c.get("field") in _SET]
+    return f"✅ this post and I'll {' and '.join(steps)}. ({proposal['code']})"
+
+
 def _labelled(label_one: str, label_many: str, sentences: list[str]) -> list[str]:
     if not sentences:
         return []
@@ -82,12 +92,18 @@ def render(result: dict, *, done: bool = False, listing: dict | None = None) -> 
     ]))
 
     fixed = [part_sentence(part, done) for fix in result.get("fixes") or [] for part in fix["parts"]]
-    for_a_person = [f["message"] for f in findings if not f.get("ok")]
+    # A change waiting for a ✅ is said on its own lines, not under "Needs a person".
+    proposal = result.get("proposal") or {}
+    asked = [f for f in findings if proposal.get("code") and f.get("code") in PROPOSED_BY.get(proposal.get("kind"), ())]
+    for_a_person = [f["message"] for f in findings if not f.get("ok") and f not in asked]
     fine = [f["message"] for f in findings if f.get("ok")]
 
     lines += _labelled("Fixed" if done else "Would fix", "Fixed" if done else "Would fix", fixed)
     lines += _labelled("Needs a person", "Needs a person", for_a_person)
     lines += [f"✅ {message}" for message in fine]
-    if not fixed and not for_a_person and not fine:
+    if asked:
+        lines += [f["message"][:1].upper() + f["message"][1:] for f in asked]
+        lines.append(ask_line(proposal))
+    if not fixed and not for_a_person and not fine and not asked:
         lines.append("✅ Matches Sunday's plan.")
     return "\n".join(lines)

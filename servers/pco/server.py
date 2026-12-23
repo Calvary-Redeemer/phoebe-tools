@@ -26,6 +26,7 @@ from servers.pco.client import PCOClient, PCOError
 from servers.pco.conventions import ConventionsError, load_conventions
 from servers.pco.listing import check_listing, last_sunday
 from servers.pco.readiness import plan_date, run_check, upcoming_sundays
+from shared import approvals
 from shared.cache import CacheError, read_json, write_json
 from shared.schedule_cache import read_cache
 
@@ -183,6 +184,24 @@ LISTINGS_FILE = "sermonaudio_latest.json"     # written by the sermonaudio serve
 CHECK_FILE = "sermon_check.json"              # written here; read by the sermonaudio server when it fixes a listing
 
 
+def _proposer(made_by: str, now: datetime):
+    """The callback a scheduled check uses to save a change for a person's ✅ (shared/approvals.py).
+    None when the ✅ gate is off or its settings can't be read: the check then only reports."""
+    try:
+        config = approvals.load_config()
+    except approvals.ApprovalError:
+        return None
+    if not config.enabled:
+        return None
+
+    def propose(kind: str, about: str, changes: list[dict]) -> str | None:
+        try:
+            return approvals.propose(kind, about, changes, made_by, now, config)
+        except approvals.ApprovalError:
+            return None
+    return propose
+
+
 @mcp.tool
 def check_sermon_listing() -> dict:
     """Check that last Sunday's sermon is on SermonAudio and agrees with the Planning Center plan
@@ -190,6 +209,17 @@ def check_sermon_listing() -> dict:
     get_latest_sermons first: this reads the listings it saved. Decides in code which fields of
     the listing, if any, should change, and saves that list for the sermonaudio server. Changes
     nothing itself. Post the returned `report` text exactly as it is."""
+    return _sermon_listing_check(propose=False)
+
+
+def sermon_listing_check_for_job() -> dict:
+    """What the scheduled job runs (job_post.py). The same check; in addition, a change that
+    needs a person's ✅ is saved as a proposal and the post ends with the line to approve.
+    Asked in chat, the check never makes a proposal."""
+    return _sermon_listing_check(propose=True)
+
+
+def _sermon_listing_check(propose: bool) -> dict:
     try:
         conv = load_conventions()
     except ConventionsError as exc:
@@ -229,7 +259,8 @@ def check_sermon_listing() -> dict:
     earlier = by_day.get(sunday - timedelta(days=7))
     previous_series = (earlier or {}).get("attributes", {}).get("series_title") if earlier else None
 
-    result = check_listing(today, sunday, detail, previous_series, saved.get("sermons") or [], conv)
+    result = check_listing(today, sunday, detail, previous_series, saved.get("sermons") or [], conv,
+                           _proposer("job-d", now) if propose else None)
     try:
         write_json(CHECK_FILE, {"generated_at": now.isoformat(timespec="seconds"), **result})
         result["saved"] = True
