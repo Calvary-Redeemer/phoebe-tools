@@ -192,6 +192,13 @@ def test_a_wrong_password_is_said_plainly(state, fake, open_site):
     assert "sign-in didn't go through" in worker.check(open_site)[0]
 
 
+def test_a_page_this_login_cannot_edit_is_said_plainly(state, fake, open_site, monkeypatch):
+    monkeypatch.setattr("servers.churchco.site.TIMEOUT", 1500)
+    fake._editor_page = lambda page: "<h1>So Sorry</h1><p>There's nothing here.</p>"
+    problems = worker.check(open_site)
+    assert len(problems) == 3 and "may not be allowed" in problems[0]
+
+
 @pytest.mark.parametrize("what", ["slides-replaced", "slides-removed", "questions-edited", "questions-removed"])
 def test_a_folder_that_changed_after_the_post_publishes_nothing(state, fake, run, folder, what):
     approve(state, proposal(fake), folder)
