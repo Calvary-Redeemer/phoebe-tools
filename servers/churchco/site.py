@@ -16,6 +16,7 @@ from pathlib import Path
 from shared import website
 
 TIMEOUT = 45_000
+BIG_FILE_TIMEOUT = 300_000      # sending or fetching a slides file of 50 MB or more
 HEADING = '[data-editor-block-type="heading"] [contenteditable="true"]'
 
 
@@ -68,7 +69,7 @@ class Site:
                 "heading": heading, "questions": questions}
 
     def file_hash(self, url: str) -> str:
-        response = self.page.context.request.get(url, timeout=TIMEOUT)
+        response = self.page.context.request.get(url, timeout=BIG_FILE_TIMEOUT)
         if not response.ok:
             raise LayoutChanged(f"The slides link answered HTTP {response.status}.")
         return hashlib.sha256(response.body()).hexdigest()
@@ -202,7 +203,8 @@ class Site:
         chosen = ("name => [...document.querySelectorAll('input[placeholder=\"https://google.com\"]')]"
                   ".some(i => i.value.endsWith(name))")
         try:                                       # some uploads select the file themselves
-            self.page.wait_for_function(chosen, arg=path.name, timeout=8_000)
+            # Allow a big file time to finish sending before touching the window again.
+            self.page.wait_for_function(chosen, arg=path.name, timeout=8_000 + path.stat().st_size // 200)
         except Exception:                          # otherwise pick it from the library by its name
             picker.get_by_role("button", name="Library", exact=True).click()
             _one(picker.get_by_text(path.name), "uploaded file in the media library").click()

@@ -193,3 +193,23 @@ def test_a_proposal_is_closed_when_the_folder_no_longer_asks_for_it(state):
     manifest(state, slides=False, questions=False)
     [line] = intake.intake(NOW, CONFIG)
     assert code in line and f"({code})" not in line and approvals.waiting(NOW) == []
+
+
+def test_an_oversized_slides_file_is_reported_without_downloading_it(state):
+    worker = pytest.importorskip("servers.churchco.worker")
+    sunday = website.coming_sunday(datetime.now(timezone.utc))
+
+    class Drive:
+        def files(self):
+            return [{"id": "s", "name": f"{sunday.isoformat()} slides.pdf",
+                     "size": str(website.MAX_SLIDES_BYTES + 1)}]
+
+        def download(self, record):
+            raise AssertionError("an oversized file must not be downloaded")
+
+    class Site:
+        def current(self):
+            return {}
+
+    manifest = worker.fetch(Drive(), Site(), datetime.now(timezone.utc))
+    assert manifest["slides"] is None and "150 MB or less" in manifest["problems"][0]
