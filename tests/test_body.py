@@ -1,0 +1,97 @@
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from servers.gmail import cfc
+from servers.pco import body_facts
+from servers.workspace import body_doc
+from shared import body_text as text
+
+ZONE = ZoneInfo("America/Denver")
+TODAY = date(2027, 1, 7)          # a first-week Thursday
+SERMON = {"passage": "Genesis 4", "title": "Cain", "preacher": "Pat"}
+
+
+def ev(name, day="2027-01-10", time="17:00", **extra):
+    return {"name": name, "date": day, "time": time, **extra}
+
+
+def test_the_same_event_in_both_calendars_appears_once():
+    merged = text.merge([ev("Monthly Prayer"), ev("Men's Breakfast", time="08:00")],
+                        [ev("Monthly Prayer Meeting", time="17:30", public=True),
+                         ev("Mens Breakfast", time=None, public=True)])
+    assert [e["name"] for e in merged] == ["Men's Breakfast", "Monthly Prayer"]
+
+
+def test_different_times_or_days_are_different_events():
+    merged = text.merge([ev("Prayer", time="09:00")], [ev("Prayer", time="18:00", public=True),
+                                                       ev("Prayer", day="2027-01-17", public=True)])
+    assert len(merged) == 3
+
+
+def test_a_hidden_planning_center_event_is_flagged():
+    lines = text.listing(text.merge([], [ev("Room hold", public=False)]))
+    assert "check before sending" in lines[0]
+
+
+def test_repeats_share_a_line_and_text_is_escaped():
+    events = text.merge([ev("RISE <b>"), ev("RISE <b>", day="2027-01-17")], [])
+    assert text.listing(events) == ["RISE <b>: Sun Jan 10, 5 PM (also Sun Jan 17)"]
+    html = text.doc_html(TODAY, events, SERMON, cfc_week=True, finance_week=False,
+                         cfc={"subject": "<i>News", "excerpt": "line <script>"})
+    assert "<script>" not in html and "<i>News" not in html and "Pat preaching" in html
+
+
+def test_pco_calendar_pages_stop_at_the_horizon():
+    def row(day, event="1"):
+        return {"attributes": {"starts_at": f"{day}T00:00:00Z", "all_day_event": False},
+                "relationships": {"event": {"data": {"id": event}}}}
+
+    def get(url, params):
+        assert url == body_facts.INSTANCES
+        return {"data": [row("2027-01-11"), row("2027-01-12", "2"), row("2027-06-01")],
+                "included": [{"type": "Event", "id": "1", "attributes": {"name": "Prayer",
+                              "visible_in_church_center": True}},
+                             {"type": "Event", "id": "2", "attributes": {"name": "No", "approval_status": "R"}}],
+                "links": {"next": "more"}}
+
+    found = body_facts.calendar_events(get, TODAY, ZONE)
+    assert found == [{"name": "Prayer", "date": "2027-01-10", "time": "17:00", "public": True}]
+    assert body_facts.next_sunday(TODAY) == date(2027, 1, 10)
+
+
+class FakeDrive:
+    def __init__(self):
+        self.docs, self.shared = [], []
+
+    def find(self, **props):
+        if props.get("role") == "body_folder":
+            return [{"id": "F"}]
+        return [d for d in self.docs if all(d["appProperties"].get(k) == v for k, v in props.items())]
+
+    def ensure_shared(self, folder, address):
+        self.shared.append(address)
+
+    def create_doc(self, name, folder, html, props):
+        self.docs.append({"webViewLink": "https://docs/x", "appProperties": props})
+        return self.docs[-1]
+
+
+def test_one_doc_a_week_and_reminders():
+    drive = FakeDrive()
+    post = body_doc.make(drive, TODAY, [ev("Secret Party", check=False)], {"sermon": SERMON}, None, [],
+                         "info@redeemercolorado.com")
+    assert "Open the draft" in post and "financial update" in post and "Secret Party" not in post
+    again = body_doc.make(drive, date(2027, 1, 9), [], {"sermon": SERMON}, None, [], "info@redeemercolorado.com")
+    assert "already made" in again and len(drive.docs) == 1
+
+
+def test_sharing_outside_the_church_is_refused():
+    with pytest.raises(RuntimeError):
+        body_doc.make(FakeDrive(), TODAY, [], {"sermon": SERMON}, None, [], "x@example.com")
+
+
+def test_cfc_sender_must_be_an_address_or_domain():
+    with pytest.raises(ValueError):
+        cfc.latest(None, "x OR from:me")

@@ -72,6 +72,10 @@ people:
   show_names: false                         # false: numbered links only. true puts member names in Slack,
                                             # where a reply in the post's thread hands them to the AI model
 
+# Job F (Life in the Body draft).
+life_in_body:
+  cfc_from: ""        # CFC monthly email's sender, an address or a domain; blank leaves a placeholder
+
 # The ✅ gate (shared/approvals.py). A scheduled check that knows exactly how to fix something
 # saves the change and ends its post with "✅ this post and I'll …  (P-XXXX)". A script with no
 # AI in it checks Slack every few minutes and makes the change once a person has put a ✅ on
