@@ -240,6 +240,10 @@ def publish(proposal: dict, open_site, now: datetime, make_drive) -> dict:
             for key, change in slides.items():
                 step = f"saving the slides link on {key}"
                 site.open_editor(key)
+                if url is not None and site.editor_slides() == url:
+                    result["applied"].append(change)        # already there: nothing to save
+                    website.write_file(out, result)
+                    continue
                 if url is None:
                     url = site.upload_and_link(pdf)
                 else:

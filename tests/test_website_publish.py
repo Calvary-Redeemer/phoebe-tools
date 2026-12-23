@@ -285,3 +285,16 @@ def test_a_retry_after_a_failed_save_does_not_upload_again(state, fake, run, fol
     [result] = run()
     assert result["problems"] == [] and fake.uploads == 1
     assert fake.files[fake.pages["sunday"]] == PDF and fake.pages["sunday"] == fake.pages["sermons"]
+
+
+def test_two_names_for_one_page_save_it_once(state, fake, run, folder):
+    class OnePage(dict):                       # as in the test-page run: sunday and sermons are one page
+        def __setitem__(self, key, value):
+            for name in ("sunday", "sermons"):
+                super().__setitem__(name, value)
+
+    fake.pages = OnePage(fake.pages)
+    approve(state, proposal(fake, questions=()), folder)
+    [result] = run()
+    assert result["problems"] == [] and fake.saves == ["sunday"]
+    assert [c["field"] for c in result["applied"]] == ["slides_sunday", "slides_sermons"]
