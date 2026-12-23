@@ -221,3 +221,35 @@ def test_settings_default_to_off_and_read_from_conventions(tmp_path, monkeypatch
 def test_bad_settings_are_refused_in_plain_words(raw, complaint):
     with pytest.raises(ApprovalError, match=complaint):
         parse_config(raw)
+
+
+# ---- step 2 in one call ----
+
+class FakeReader:
+    def __init__(self, messages, full=None):
+        self.messages, self.full, self.asked = messages, full or {}, []
+
+    def history(self, channel, oldest):
+        self.asked.append(("history", channel, oldest))
+        return self.messages
+
+    def reactions(self, channel, ts):
+        self.asked.append(("reactions", channel, ts))
+        return self.full[ts]
+
+
+def test_record_approvals_asks_slack_once_and_marks_what_a_person_approved():
+    yes, no = propose(), propose(changes=[{**SONGS[0], "plan": "999"}], about="Sun Jan 17 plan")
+    reader = FakeReader([post(f"({yes})", reactions=[check_mark(PERSON)]), post(f"({no})", ts="1700000001.000100")])
+    assert approvals.record_approvals(reader, NOW + timedelta(minutes=5), CONFIG) == [yes]
+    assert reader.asked == [("history", "C0CHANNEL1", NOW.timestamp() - 60)]
+    assert [p["code"] for p in approvals.waiting(NOW)] == [no]
+    assert [p["code"] for p in approvals.approved_for("pco", NOW)] == [yes]
+
+
+def test_record_approvals_asks_nothing_when_off_or_when_nothing_is_waiting():
+    reader = FakeReader([])
+    assert approvals.record_approvals(reader, NOW, CONFIG) == []                 # nothing waiting
+    propose()
+    assert approvals.record_approvals(reader, NOW, Config()) == []               # the gate is off
+    assert reader.asked == []

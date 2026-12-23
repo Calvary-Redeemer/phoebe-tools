@@ -5,8 +5,10 @@ agent that handles church administration for Calvary Redeemer. Formerly `pco-mcp
 
 Each server gives Phoebe a short, fixed list of tools for one system, runs as its own
 process, and reads only its own credentials file. Phoebe reads and reports on her own;
-anything that changes data goes through the Slack approval gate (`shared/approval_gate`),
-which checks for a ✅ from an approved person **in code**, not just in her instructions.
+anything that changes data goes through the ✅ gate (`shared/approvals.py`), which checks
+Slack for a ✅ from a person on Phoebe's own post **in code**, not just in her instructions.
+(One exception, limited in code instead: text fixes to Sunday's SermonAudio listing when both
+Planning Center places agree; see `servers/sermonaudio/fixes.py`.)
 
 | Server | Status | Tools |
 |---|---|---|
@@ -15,7 +17,7 @@ which checks for a ✅ from an approved person **in code**, not just in her inst
 | `servers/sermonaudio` | Reads, plus one narrow edit | `get_latest_sermons`, `get_sermon`, `apply_listing_fixes` (corrects the title, Bible text, or speaker of Sunday's listing as the check decided) |
 | `servers/gmail` | planned (Week 3) | `list_new_messages`, `get_message` |
 | `servers/youtube` | planned (Week 4) | `get_latest_stream`, `get_video`, `propose_video_update` |
-| `shared/approval_gate` | planned (Week 3) | `propose_*` → `apply_change` |
+| `shared/approvals.py`, `shared/slack_read.py` | The ✅ gate (off unless `approvals.enabled` is true) | Not tools. A scheduled check saves a proposed change and ends its post with "✅ this post and I'll …"; a script with no AI reads Slack (two read calls, nothing else) and applies what a person approved: song titles put in quotes (`servers/pco/approved.py`), a passage added to a SermonAudio title (`servers/sermonaudio/approved.py`) |
 
 There is no delete tool, no send tool that skips approval, and nothing for Giving,
 permissions, or member records.

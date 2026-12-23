@@ -296,6 +296,25 @@ def find_approvals(proposals: list[dict], messages: list[dict], config: Config,
     return approved
 
 
+def record_approvals(reader, now: datetime, config: Config) -> list[str]:
+    """Step 2 in one call: ask Slack, and mark every waiting proposal a person has approved.
+
+    `reader` is a shared.slack_read.SlackReader (anything with history and reactions). Nothing
+    is asked of Slack when the gate is off or nothing is waiting. Returns the codes approved."""
+    if not config.enabled:
+        return []
+    pending = waiting(now)
+    if not pending:
+        return []
+    since = min((_when(p.get("made")) or now) for p in pending).timestamp() - 60
+    messages = reader.history(config.channel, since)
+    found = find_approvals(pending, messages, config, lambda ts: reader.reactions(config.channel, ts))
+    for proposal in pending:
+        if proposal["code"] in found:
+            approve(proposal, found[proposal["code"]]["by"], found[proposal["code"]]["message_ts"], now)
+    return sorted(found)
+
+
 def approve(proposal: dict, by: str, message_ts: str, now: datetime) -> dict:
     """Record that a person approved a waiting proposal. The steps that make changes read this."""
     return _move(proposal, OPEN, APPROVED,

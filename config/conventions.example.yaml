@@ -57,3 +57,18 @@ sermonaudio:
                                # differs. Read on every run, so turning it off needs no restart.
   event_type: "Sunday Service" # the SermonAudio category Sunday sermons are filed under
   title_pattern: '^(?P<passage>.+?)\s*\|\s*(?P<title>.+)$'   # "Genesis 4:17-5:32 | Seeds of Sin & Hope"
+
+# The ✅ gate (shared/approvals.py). A scheduled check that knows exactly how to fix something
+# saves the change and ends its post with "✅ this post and I'll …  (P-XXXX)". A script with no
+# AI in it checks Slack every few minutes and makes the change once a person has put a ✅ on
+# that post. Leave this block out, or enabled: false, and nothing is proposed or changed.
+approvals:
+  enabled: false              # the one switch
+  channel: "C0000000000"      # the Slack channel where a ✅ counts
+  bot_user: "U0000000000"     # Phoebe's own Slack user ID: her posts, and never an approver
+  bot_id: "B0000000000"       # Phoebe's Slack bot ID (optional; a second way her posts are marked)
+  approvers: channel          # anyone in the channel; or a list of Slack member IDs
+  expires_hours: 72           # a proposal nobody approved stops working after this long
+  kinds:
+    song_quotes: true             # put a song title in this Sunday's plan in quotes
+    listing_add_passage: true     # give Sunday's SermonAudio title its passage
