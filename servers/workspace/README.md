@@ -7,7 +7,14 @@
 
 | `preaching_schedule(weeks?)` | The Preaching/Teaching Schedule parsed into dated rows for the next 8 weeks (max 26): date, passage, preachers, and any rows it couldn't read. Also saves the result to `$PHOEBE_STATE_DIR/cache/preaching_schedule.json`, which the pco server's `check_sunday_readiness` compares with Planning Center. |
 
-`create_doc` (scripture reading and weekly email drafts) is planned for Week 3 with Job B.
+## The scripture reading doc (Job B)
+
+`servers/pco/reading.py` saves Sunday's passage and reader, and `servers/workspace/reading_doc.py`
+makes a large-print Google Doc from them in a Drive folder Phoebe owns, keeps a log doc beside
+it, and prints the Slack post. Both are scripts, not tools. The reader's name goes in the doc
+and never in the post. The writer can create a folder or a doc, share that folder with one
+church address (`SCRIPTURE_SHARE_WITH`), and rewrite the log doc. It cannot delete or move.
+There is no scripture text API: a person pastes the ESV text from esv.org.
 
 `preaching_schedule` needs a `schedule:` block under the sheet in `workspace.yaml` (see
 `config/workspace.example.yaml`). It finds the Date, sermon, and Preacher columns by their

@@ -13,7 +13,8 @@ Environment (set in Hermes's config.yaml under mcp_servers.workspace.env):
 Every tool only reads from Google. Phoebe names a sheet or calendar from workspace.yaml;
 she never passes a raw ID. preaching_schedule also saves what it parsed to a small local
 file so the Sunday check in the pco server can compare it with Planning Center.
-create_doc (scripture reading, weekly email draft) arrives with Job B.
+The one thing this package writes is Job B's scripture reading doc, and that is not a tool:
+servers/workspace/reading_doc.py runs as a script.
 """
 from __future__ import annotations
 

@@ -34,6 +34,7 @@ required_positions:
   - "Music Leader"
 
 preacher_position: "Preacher"            # whose person must match the sermon item and the schedule sheet
+reader_position: "Scripture Reading"     # who reads it aloud; named in the Job B doc, never in Slack
 
 communion:
   required_on: first_sunday              # leave the section out if communion isn't tied to a date

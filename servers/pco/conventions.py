@@ -54,6 +54,7 @@ class Conventions:
     songs_must_be_quoted: bool = True
     required_positions: tuple[str, ...] = ()
     preacher_position: str = "Preacher"
+    reader_position: str = "Scripture Reading"
     communion_on_first_sunday: bool = False
     communion_terms: tuple[str, ...] = ()
     preacher_aliases: dict[str, str] = field(default_factory=dict)
@@ -171,6 +172,7 @@ def parse_conventions(raw: dict | None) -> Conventions:
         songs_must_be_quoted=bool(songs.get("title_must_be_quoted", True)),
         required_positions=tuple(str(p) for p in raw.get("required_positions") or ()),
         preacher_position=str(raw.get("preacher_position") or "Preacher"),
+        reader_position=str(raw.get("reader_position") or "Scripture Reading"),
         communion_on_first_sunday=communion.get("required_on") == "first_sunday",
         communion_terms=tuple(str(t) for t in communion.get("title_contains_any") or ()),
         preacher_aliases={str(k).strip().casefold(): str(v).strip() for k, v in aliases.items()},
