@@ -95,3 +95,26 @@ def test_sharing_outside_the_church_is_refused():
 def test_cfc_sender_must_be_an_address_or_domain():
     with pytest.raises(ValueError):
         cfc.latest(None, "x OR from:me")
+
+
+def message(labels=(), **headers):
+    return {"labelIds": list(labels), "payload": {"headers": [
+        {"name": k.replace("_", "-"), "value": v} for k, v in headers.items()]}}
+
+
+PASS = "mx.google.com; dkim=pass; dmarc=pass header.from=cfc.example"
+
+
+@pytest.mark.parametrize("raw,ok", [
+    (message(From="CFC <news@cfc.example>", Authentication_Results=PASS), True),
+    (message(From="news@cfc.example", Authentication_Results="mx.google.com; dmarc=fail"), False),
+    (message(From="news@cfc.example"), False),
+    (message(["SPAM"], From="news@cfc.example", Authentication_Results=PASS), False),
+    (message(From="x@evil.example", Reply_To="news@cfc.example", Authentication_Results=PASS), False),
+    (message(From="x@evil.example", X_Original_From="news@cfc.example", Authentication_Results=PASS), False),
+    (message(From="news@notcfc.example", Authentication_Results=PASS), False),
+    (message(From="'CFC' via Admin <info@redeemercolorado.com>", X_Original_From="news@cfc.example",
+             X_Original_Authentication_Results=PASS), True),
+])
+def test_only_a_verified_cfc_email_is_used(raw, ok):
+    assert cfc.genuine(raw, "cfc.example") is ok
