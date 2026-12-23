@@ -16,6 +16,7 @@ from pathlib import Path
 from shared import website
 
 TIMEOUT = 45_000
+SETTLE = 1_500          # between looks at a list that is still loading
 BIG_FILE_TIMEOUT = 300_000      # sending or fetching a slides file of 50 MB or more
 HEADING = '[data-editor-block-type="heading"] [contenteditable="true"]'
 
@@ -192,24 +193,86 @@ class Site:
         if self.editor_slides() != url:
             raise LayoutChanged("The slides button didn't take the new link.")
 
-    def upload_slides(self, path: Path) -> str:
-        """Add the PDF to the media library and set this page's button to it. Returns its address.
-        The file's name carries its hash, so the address picked can only be this file."""
-        dialog, box = self._open_slides_dialog()
+    # The media library, as seen on the real site: a card per file, newest first, 32 to a page,
+    # each showing its name twice (under the icon and again on hover), and a search box. A
+    # card gives no address until it is chosen, and choosing one closes the window.
+
+    def _open_picker(self, dialog, box):
+        box.fill("")                              # so a filled box can only mean a new choice
         dialog.get_by_role("button", name="Select Media", exact=True).click()
-        picker = self._dialog("Select or Upload Media")
-        picker.get_by_role("button", name="Upload", exact=True).click()
-        _one(picker.locator('input[type="file"]'), "upload box").set_input_files(path)
-        chosen = ("name => [...document.querySelectorAll('input[placeholder=\"https://google.com\"]')]"
-                  ".some(i => i.value.endsWith(name))")
-        try:                                       # some uploads select the file themselves
+        return self._dialog("Select or Upload Media")
+
+    def _cards(self, picker, name: str):
+        """The library's cards for this name, once the search has settled."""
+        picker.get_by_role("button", name="Library", exact=True).click()
+        _one(picker.locator('input[placeholder^="Search"]'), "media search box").fill(name)
+        label = self.page.get_by_text(re.compile(rf"^(\./)?{re.escape(name)}$"))
+        cards = picker.locator('button[data-media-card="true"]').filter(has=label)
+        count = -1
+        for _ in range(10):
+            self.page.wait_for_timeout(SETTLE)
+            if cards.count() == count:
+                break
+            count = cards.count()
+        return cards
+
+    def _chosen(self, name: str, timeout: float) -> bool:
+        try:
+            self.page.wait_for_function(
+                "name => [...document.querySelectorAll('input[placeholder=\"https://google.com\"]')]"
+                ".some(i => i.value.endsWith(name))", arg=name, timeout=timeout)
+        except Exception:
+            return False
+        return True
+
+    def _choose_from_library(self, dialog, box, path: Path, digest: str) -> str | None:
+        """Choose a library file with this name AND these exact bytes. None if there isn't one.
+        Leaves the media window closed either way."""
+        index = 0
+        while True:
+            picker = self._open_picker(dialog, box)
+            cards = self._cards(picker, path.name)
+            if index >= cards.count():
+                self.page.keyboard.press("Escape")
+                picker.wait_for(state="hidden")
+                return None
+            cards.nth(index).click()
+            if not self._chosen(path.name, TIMEOUT):
+                raise LayoutChanged("Choosing a file in the media library didn't fill in its address.")
+            picker.wait_for(state="hidden")
+            url = box.input_value()
+            if self.file_hash(url) == digest:
+                return url
+            index += 1                            # same name, different file: leave it alone
+
+    def upload_slides(self, path: Path) -> str:
+        """Set this page's button to the library's copy of the PDF, adding it only if the
+        library doesn't have these exact bytes already, so a retry never adds another. Returns
+        its address."""
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        dialog, box = self._open_slides_dialog()
+        url = self._choose_from_library(dialog, box, path, digest)
+        if url is None:
+            picker = self._open_picker(dialog, box)
+            picker.get_by_role("button", name="Upload", exact=True).click()
+            _one(picker.locator('input[type="file"]'), "upload box").set_input_files(path)
             # Allow a big file time to finish sending before touching the window again.
-            self.page.wait_for_function(chosen, arg=path.name, timeout=8_000 + path.stat().st_size // 200)
-        except Exception:                          # otherwise pick it from the library by its name
-            picker.get_by_role("button", name="Library", exact=True).click()
-            _one(picker.get_by_text(path.name), "uploaded file in the media library").click()
-            self.page.wait_for_function(chosen, arg=path.name)
-        url = box.input_value()
+            sending = path.stat().st_size // 200
+            if self._chosen(path.name, 8_000 + sending):          # some uploads select themselves
+                url = box.input_value()
+                if self.file_hash(url) != digest:
+                    raise LayoutChanged("The upload selected a different file from the one I sent.")
+            else:
+                for _ in range(max(3, (TIMEOUT + sending) // 5_000)):
+                    if self._cards(picker, path.name).count():
+                        break
+                    picker.get_by_role("button", name="Upload", exact=True).click()   # reloads the list
+                    self.page.wait_for_timeout(SETTLE)
+                self.page.keyboard.press("Escape")
+                picker.wait_for(state="hidden")
+                url = self._choose_from_library(dialog, box, path, digest)
+                if url is None:
+                    raise LayoutChanged("I uploaded the slides but can't find them in the media library.")
         dialog.get_by_role("button", name="Save", exact=True).click()
         dialog.wait_for(state="hidden")
         return url

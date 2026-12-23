@@ -2,7 +2,7 @@
 
 It copies what the real pages showed on Dec 23, 2026: block attributes, the slides button,
 the button and media windows, the layers buttons, and the public headings. Behaviour after an
-upload or a Save is an assumption the test page still has to confirm.
+upload or a Save is partly an assumption the test page still has to confirm.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ class FakeSite:
         self.heading = 'Isaiah 11.1-16: "The Reign"'
         self.questions = ["1. One?", "2. Two?", "3. Three?"]
         self.saves: list[str] = []
+        self.uploads = 0
         self.signed_in, self.password = True, "pw"
         self.upload_selects = True          # False: the upload only lands in the library
         self.broken: set[str] = set()       # "button", "save-ignored", "two-buttons"
@@ -59,6 +60,7 @@ class FakeSite:
 
     def _editor(self, route, request, path):
         if path == "/api/upload":
+            self.uploads += 1
             data = request.post_data_json
             url = f"{MEDIA}/{len(self.files)}-./{data['name']}"
             self.files[url] = base64.b64decode(data["data"])
@@ -127,8 +129,17 @@ function editButton(a){
 function picker(box){
   const d=dialog('Select or Upload Media','<button type=button>Library</button><button type=button>Upload</button><div></div>');
   const [lib,up]=d.querySelectorAll('button'), area=d.querySelector('div');
-  lib.onclick=()=>{area.innerHTML='';S.library.forEach(u=>{const t=document.createElement('p');t.textContent='./'+u.split('/').pop();
-    t.onclick=()=>{box.value=u;d.remove()};area.appendChild(t)})};
+  d.tabIndex=0;d.focus();
+  d.addEventListener('keydown',e=>{if(e.key==='Escape')d.remove()});
+  function show(){area.innerHTML='<input placeholder="Search..."><section></section>';
+    const search=area.firstChild, list=area.lastChild;
+    const draw=()=>{list.innerHTML='';[...S.library].reverse().forEach(u=>{const name='./'+u.split('/').pop();
+      if(!name.includes(search.value))return;
+      const t=$('<button type=button data-media-card="true"><div><p></p></div><p></p></button>');
+      t.querySelectorAll('p').forEach(p=>p.textContent=name);
+      t.onclick=()=>{box.value=u;d.remove()};list.appendChild(t)})};
+    search.oninput=()=>setTimeout(draw,150);draw()}
+  lib.onclick=show;show();
   up.onclick=()=>{area.innerHTML='<input type=file>';area.firstChild.onchange=async(e)=>{const f=e.target.files[0];
     const data=btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer())));
     const {url}=await (await fetch('/api/upload',{method:'POST',body:JSON.stringify({name:f.name,data})})).json();
