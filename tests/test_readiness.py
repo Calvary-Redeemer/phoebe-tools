@@ -456,7 +456,7 @@ def test_report_text_with_every_section():
         "• Preacher: Matt Example",
         "*To fix:*",
         "• The sermon item says \"Seeds Of Sin & Hope\"; the plan title says \"Seeds of Sin & Mercy\"",
-        "• 2 song titles aren't in quotes",
+        "• 2 song titles aren't in quotes: Amazing Grace · Be Thou My Vision",
         "*Coming up*",
         "• No plan yet: Nov 29",
         "• No preacher yet: Dec 6, Dec 20",

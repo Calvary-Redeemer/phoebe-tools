@@ -1,7 +1,10 @@
-"""Read-only Planning Center API client.
+"""Planning Center API client: reads, plus one narrow edit.
 
-This class can only send GET requests. Any change to Planning Center goes through the
-approval gate (shared/approval_gate, Week 3), never through this client directly.
+Reads are GET requests. The one edit is `set_item_title`, which changes the title of one
+item in one plan and nothing else. It exists so a song title can be put in quotes after a
+person approves that with a ✅ (shared/approvals.py, servers/pco/approved.py). Phoebe's
+Planning Center login could change far more of a plan than this; none of that is written
+here, and a test fails if any request other than a GET or that one PATCH can leave this class.
 
 Auth: Personal Access Token created under Phoebe's own PCO login, sent as HTTP Basic
 (application ID as username, secret as password).
@@ -10,6 +13,7 @@ for the Retry-After header and try again, up to three times.
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Callable
 
@@ -20,6 +24,8 @@ from shared.secrets import require
 BASE_URL = "https://api.planningcenteronline.com"
 USER_AGENT = "phoebe-tools (Calvary Redeemer church admin agent)"
 MAX_RETRIES = 3
+MAX_TITLE = 200
+_ID = re.compile(r"^\d{1,20}$")
 
 
 class PCOError(RuntimeError):
@@ -85,6 +91,31 @@ class PCOClient:
                 return records[:limit]
             next_url = (page.get("links") or {}).get("next")
         return records
+
+    def set_item_title(self, service_type_id: str, plan_id: str, item_id: str, title: str) -> None:
+        """Change the title of one item in one plan. The only change this client can make.
+
+        The request names the title and nothing else, and Planning Center changes only the
+        fields a request names. One attempt, no retry: the caller reads the item again to
+        see what happened.
+        """
+        ids = [str(value).strip() for value in (service_type_id, plan_id, item_id)]
+        if not all(_ID.match(value) for value in ids):
+            raise PCOError("That isn't a Planning Center service type, plan, and item (numbers only).")
+        if not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE or "\n" in title:
+            raise PCOError("The new title is empty, too long, or more than one line.")
+        path = f"/services/v2/service_types/{ids[0]}/plans/{ids[1]}/items/{ids[2]}"
+        body = {"data": {"type": "Item", "id": ids[2], "attributes": {"title": title}}}
+        try:
+            resp = self._http.patch(path, json=body)
+        except httpx.HTTPError as exc:
+            raise PCOError(f"Could not reach Planning Center: {type(exc).__name__}. "
+                           "The change may or may not have been made; check the plan.") from exc
+        if resp.status_code in (401, 403):
+            raise PCOError(f"Planning Center refused the change ({resp.status_code}). "
+                           "Phoebe's Services permission may not allow editing this plan.")
+        if resp.status_code >= 400:
+            raise PCOError(f"Planning Center returned HTTP {resp.status_code} for the change; nothing was confirmed.")
 
     def close(self) -> None:
         self._http.close()

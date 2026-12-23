@@ -10,9 +10,10 @@ Environment (set in Hermes's config.yaml under mcp_servers.pco.env):
     PHOEBE_STATE_DIR=/opt/data/phoebe-state                         # where the parsed preaching schedule and
                                                                     # the saved SermonAudio listings are kept
 
-Every tool here only reads. Changes (song-title quote fixes) arrive in Week 3 as
-propose_* tools behind the Slack approval gate. Tools return only what the Sunday checks
-need: no emails, phone numbers, addresses, or decline reasons.
+Every tool here only reads. The one change Phoebe makes in Planning Center, putting a song
+title in quotes, is never a tool: a scheduled check proposes it, a person approves it with a
+✅ in Slack, and a script applies it (shared/approvals.py, servers/pco/approved.py). Tools
+return only what the Sunday checks need: no emails, phone numbers, addresses, or decline reasons.
 """
 from __future__ import annotations
 
@@ -145,6 +146,17 @@ def check_sunday_readiness(weeks: int = 6) -> dict:
     conventions.yaml, with dates worked out in the church's own time zone. Run the workspace
     tool preaching_schedule first so the schedule sheet can be compared. Post the returned
     `report` text exactly as it is: do not reword, shorten, or add to it. Changes nothing."""
+    return _sunday_readiness(weeks, propose=False)
+
+
+def sunday_readiness_for_job(weeks: int = 6) -> dict:
+    """What the scheduled job runs (job_post.py). The same check; in addition, song titles that
+    only need quotes are saved as a proposal and the post ends with the line to approve.
+    Asked in chat, the check never makes a proposal."""
+    return _sunday_readiness(weeks, propose=True)
+
+
+def _sunday_readiness(weeks: int, propose: bool) -> dict:
     weeks = max(1, min(int(weeks), 12))
     try:
         conv = load_conventions()
@@ -175,9 +187,10 @@ def check_sunday_readiness(weeks: int = 6) -> dict:
         when = plan_date(row.get("attributes", {}), conv)
         if when in sundays and when not in plans:
             plans[when] = _plan_detail(service_type_id, row["id"])
+            plans[when]["plan"]["service_type_id"] = service_type_id     # a proposed change has to name it
 
     schedule, reason = read_cache(now=now)
-    return run_check(today, weeks, plans, conv, schedule, reason)
+    return run_check(today, weeks, plans, conv, schedule, reason, _proposer("job-a", now) if propose else None)
 
 
 LISTINGS_FILE = "sermonaudio_latest.json"     # written by the sermonaudio server's get_latest_sermons

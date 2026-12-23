@@ -350,18 +350,54 @@ def fix_lines(this_sunday: list[Finding]) -> list[str]:
             continue
         if finding.code == "song_title_unquoted":
             if finding is songs[0]:
+                titles = " · ".join(f.message.split(": ", 1)[1] for f in songs)
                 lines.append(finding.message if len(songs) == 1
-                             else f"{len(songs)} song titles aren't in quotes")
+                             else f"{len(songs)} song titles aren't in quotes: {titles}")
             continue
         lines.append(finding.message)
     return lines
 
 
+_ANY_QUOTE = re.compile("[\"“”]")
+_PCO_ID = re.compile(r"^\d+$")
+
+
+def song_quote_changes(sunday: date, detail: dict, conv: Conventions) -> list[dict]:
+    """The exact change that would put each unquoted song title in quotes, for a person to
+    approve with a ✅ (shared/approvals.py). A title that already has a quote mark somewhere
+    is left for a person: where the quotes belong is a judgement. Nothing is returned unless
+    the plan and its items carry the Planning Center IDs a change has to name."""
+    plan = detail.get("plan", {})
+    place = {"system": "pco", "service_type": str(plan.get("service_type_id") or ""), "plan": str(plan.get("id") or ""),
+             "sunday": sunday.isoformat(), "field": "title"}
+    if not conv.songs_must_be_quoted or not _PCO_ID.match(place["service_type"]) or not _PCO_ID.match(place["plan"]):
+        return []
+    changes = []
+    for item in detail.get("items", []):
+        title = (item.get("title") or "").strip()
+        if (item.get("item_type") == conv.song_item_type and title and not _is_quoted(title)
+                and not _ANY_QUOTE.search(title) and _PCO_ID.match(str(item.get("id") or ""))):
+            changes.append({**place, "item": str(item["id"]), "old": title, "new": f"\"{title}\""})
+    return changes
+
+
+def ask_line(proposal: dict, unquoted: int) -> str:
+    """The line a person approves: what Phoebe will do, and the proposal's code."""
+    changes = proposal["changes"]
+    which = "" if len(changes) == unquoted else " to: " + " · ".join(c["old"] for c in changes)
+    return f"✅ this post and I'll add the quotes{which}. ({proposal['code']})"
+
+
 # ---- the whole check ----
 
 def run_check(today: date, weeks: int, plans: dict[date, dict], conv: Conventions,
-              schedule: dict | None, schedule_reason: str | None) -> dict:
-    """Check `weeks` Sundays starting with the next one. `plans` maps a Sunday to its plan detail."""
+              schedule: dict | None, schedule_reason: str | None, propose=None) -> dict:
+    """Check `weeks` Sundays starting with the next one. `plans` maps a Sunday to its plan detail.
+
+    Song titles that only need quotes come back as `proposal`, the exact changes for a person
+    to approve. `propose`, when given, is called with (kind, about, changes) and returns the
+    code a ✅ approves, or None when the ✅ gate is off; a scheduled run passes it, a question
+    in chat does not."""
     sundays = upcoming_sundays(today, weeks)
     rows = {r["date"]: r for r in (schedule or {}).get("rows", [])}
     findings: list[Finding] = []
@@ -384,16 +420,27 @@ def run_check(today: date, weeks: int, plans: dict[date, dict], conv: Convention
     detail = plans.get(first)
     title = ((detail or {}).get("plan", {}).get("title") or "").strip()
     roles, any_empty = overview(detail, conv, rows.get(first.isoformat())) if detail else ([], False)
-    fixes = fix_lines([f for f in findings if f.scope == THIS_SUNDAY])
-    return {
+    this_sunday = [f for f in findings if f.scope == THIS_SUNDAY]
+    fixes = fix_lines(this_sunday)
+    proposal, ask = None, None
+    changes = song_quote_changes(first, detail, conv) if detail else []
+    if changes:
+        proposal = {"kind": "song_quotes", "about": f"Planning Center plan for {first.isoformat()}", "changes": changes}
+        proposal["code"] = propose(proposal["kind"], proposal["about"], changes) if propose else None
+        if proposal["code"]:
+            ask = ask_line(proposal, sum(1 for f in this_sunday if f.code == "song_title_unquoted"))
+    result = {
         "sunday": first.isoformat(),
         "ready": detail is not None and not fixes and not any_empty,
         "findings": [asdict(f) for f in findings],
         "sheet_notes": sheet_notes,
         "schedule_compared": schedule is not None,
         "report": render_report(today, first, detail is not None, title, roles, any_empty, fixes,
-                                [f for f in findings if f.scope == COMING_UP], sheet_notes),
+                                [f for f in findings if f.scope == COMING_UP], sheet_notes, ask),
     }
+    if proposal:
+        result["proposal"] = proposal
+    return result
 
 
 _COMING_UP_GROUPS = (("no_plan_yet", "No plan yet"), ("no_preacher_yet", "No preacher yet"),
@@ -409,8 +456,9 @@ def _inline(message: str) -> str:
 
 def render_report(today: date, sunday: date, has_plan: bool, title: str, roles: list[str],
                   any_empty: bool, fixes: list[str], coming_up: list[Finding],
-                  sheet_notes: list[str]) -> str:
-    """The finished Slack message. Phoebe posts this text unchanged."""
+                  sheet_notes: list[str], ask: str | None = None) -> str:
+    """The finished Slack message, posted unchanged. `ask` is the line a person approves with
+    a ✅, when one of the fixes is something Phoebe can make herself."""
     lines = [f"*{sunday:%a} {_short(sunday)}* ({today:%A} check)"]
     if not has_plan:
         lines.append("No Planning Center plan exists for this Sunday.")
@@ -424,6 +472,8 @@ def render_report(today: date, sunday: date, has_plan: bool, title: str, roles: 
             lines += [f"• {fix}" for fix in fixes]
         elif not any_empty:
             lines.append("✅ Nothing to fix.")
+        if ask and fixes:
+            lines.append(ask)
 
     later: list[str] = []
     for code, label in _COMING_UP_GROUPS:
