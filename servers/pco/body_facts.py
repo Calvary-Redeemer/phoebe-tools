@@ -1,12 +1,19 @@
-"""Job F, step 1: save the coming weeks' Planning Center Calendar events, and next Sunday's
-passage and preacher, for the Life in the Body draft. Reads only.
+"""Job F, step 1: save next Sunday's passage and preacher, and (if switched on) the coming
+weeks' Planning Center Calendar events, for the Life in the Body draft. Reads only.
+
+The church doesn't have the Calendar app today, so events come from Google Calendar alone.
+To add Planning Center's, set  life_in_body.pco_calendar: true  in conventions.yaml.
 
     python -m servers.pco.body_facts          (prints nothing)
 """
 from __future__ import annotations
 
+import os
 import sys
 from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import yaml
 
 from servers.pco import server
 from servers.pco.conventions import load_conventions
@@ -50,6 +57,12 @@ def calendar_events(get, today: date, zone) -> list[dict]:
     return found
 
 
+def use_calendar(path: str | None) -> bool:
+    """Only a plain `true` turns the Planning Center Calendar read on."""
+    settings = (yaml.safe_load(Path(path).read_text()) or {}) if path else {}
+    return (settings.get("life_in_body") or {}).get("pco_calendar") is True
+
+
 def next_sunday(today: date) -> date:
     return today + timedelta(days=(6 - today.weekday()) % 7)
 
@@ -60,10 +73,11 @@ def main() -> int:
         now = datetime.now(conv.zone)
         sunday = next_sunday(now.date())
         out: dict = {"generated_at": now.isoformat(timespec="seconds"), "events": [], "problems": []}
-        try:
-            out["events"] = calendar_events(server.client().get, now.date(), conv.zone)
-        except Exception as exc:                        # the draft is still worth making
-            out["problems"].append(f"Planning Center Calendar wasn't read ({exc})")
+        if use_calendar(os.environ.get("PCO_CONVENTIONS_FILE")):
+            try:
+                out["events"] = calendar_events(server.client().get, now.date(), conv.zone)
+            except Exception as exc:                    # the draft is still worth making
+                out["problems"].append(f"Planning Center Calendar wasn't read ({exc})")
         out["sermon"] = facts(sunday, read_sunday(sunday, conv), conv)
         write_json(FILE, out)
     except Exception as exc:

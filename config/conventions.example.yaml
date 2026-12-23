@@ -74,6 +74,7 @@ people:
 
 # Job F (Life in the Body draft).
 life_in_body:
+  pco_calendar: false # true also reads Planning Center Calendar (the church needs that app first)
   cfc_from: ""        # CFC monthly email's sender, an address or a domain; blank leaves a placeholder
 
 # The ✅ gate (shared/approvals.py). A scheduled check that knows exactly how to fix something
