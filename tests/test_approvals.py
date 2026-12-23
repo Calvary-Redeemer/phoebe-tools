@@ -21,7 +21,15 @@ def state(tmp_path, monkeypatch):
     return tmp_path
 
 
-def post(text, *, user=BOT, ts="1700000000.000100", reactions=None, **extra):
+def at(**later):
+    """A Slack message time this long after NOW."""
+    return f"{(NOW + timedelta(**later)).timestamp():.6f}"
+
+
+POSTED = at(seconds=20)
+
+
+def post(text, *, user=BOT, ts=POSTED, reactions=None, **extra):
     message = {"type": "message", "user": user, "ts": ts, "text": text, **extra}
     if reactions:
         message["reactions"] = reactions
@@ -93,7 +101,7 @@ def test_a_check_mark_from_a_person_on_phoebes_post_approves():
     code = propose()
     messages = [post(f"To fix…\n✅ this post and I'll add the quotes. ({code})", reactions=[check_mark(PERSON)])]
     assert approvals.find_approvals(approvals.waiting(NOW), messages, CONFIG) == {
-        code: {"by": PERSON, "message_ts": "1700000000.000100"}}
+        code: {"by": PERSON, "message_ts": POSTED}}
 
 
 def test_what_does_not_approve():
@@ -137,8 +145,32 @@ def test_a_shortened_reaction_list_is_read_in_full():
         return [check_mark(BOT, PERSON)]
 
     assert approvals.find_approvals(approvals.waiting(NOW), [message], CONFIG, full)[code]["by"] == PERSON
-    assert asked == ["1700000000.000100"]
+    assert asked == [POSTED]
     assert approvals.find_approvals(approvals.waiting(NOW), [message], CONFIG) == {}     # without it: not approved
+
+
+def test_only_the_checks_own_post_counts_not_a_later_repeat_of_its_code():
+    code = propose()
+    line = f"✅ this post and I'll add the quotes. ({code})"
+    waiting = approvals.waiting(NOW)
+    original = post(line)
+    for repeat in (post(line, ts=at(minutes=1), reactions=[check_mark(PERSON)]),        # word for word
+                   post(f"Lunch on Sunday? ({code})", ts=at(hours=3), reactions=[check_mark(PERSON)])):
+        assert approvals.find_approvals(waiting, [repeat, original], CONFIG) == {}
+    # with the check's post missing, a repeat long afterwards still doesn't stand in for it
+    assert approvals.find_approvals(waiting, [post(line, ts=at(hours=3), reactions=[check_mark(PERSON)])], CONFIG) == {}
+
+
+@pytest.mark.parametrize("ticked", ["wednesday", "friday"])
+def test_after_a_renewal_a_check_mark_on_either_checks_post_approves(ticked):
+    code = propose()
+    assert propose(now=NOW + timedelta(days=2)) == code
+    times = {"wednesday": POSTED, "friday": at(days=2, seconds=20)}
+    messages = [post(f"({code})", ts=ts, reactions=[check_mark(PERSON)] if day == ticked else None)
+                for day, ts in times.items()]
+    messages.append(post(f"({code})", ts=at(days=2, minutes=5)))
+    found = approvals.find_approvals(approvals.waiting(NOW + timedelta(days=2)), messages, CONFIG)
+    assert found[code]["message_ts"] == times[ticked]
 
 
 # ---- approving, applying, expiring ----
@@ -146,7 +178,7 @@ def test_a_shortened_reaction_list_is_read_in_full():
 def test_approve_then_finish_moves_the_file_and_writes_the_ledger(state):
     code = propose()
     [waiting] = approvals.waiting(NOW)
-    approvals.approve(waiting, PERSON, "1700000000.000100", NOW)
+    approvals.approve(waiting, PERSON, POSTED, NOW)
     assert approvals.waiting(NOW) == [] and approvals.anything_pending()
     assert approvals.approved_for("sermonaudio", NOW) == []
     [ready] = approvals.approved_for("pco", NOW)
@@ -240,9 +272,9 @@ class FakeReader:
 
 def test_record_approvals_asks_slack_once_and_marks_what_a_person_approved():
     yes, no = propose(), propose(changes=[{**SONGS[0], "plan": "999"}], about="Sun Jan 17 plan")
-    reader = FakeReader([post(f"({yes})", reactions=[check_mark(PERSON)]), post(f"({no})", ts="1700000001.000100")])
+    reader = FakeReader([post(f"({yes})", reactions=[check_mark(PERSON)]), post(f"({no})", ts=at(seconds=21))])
     assert approvals.record_approvals(reader, NOW + timedelta(minutes=5), CONFIG) == [yes]
-    assert reader.asked == [("history", "C0CHANNEL1", NOW.timestamp() - 60)]
+    assert reader.asked == [("history", "C0CHANNEL1", NOW.timestamp() - 120)]
     assert [p["code"] for p in approvals.waiting(NOW)] == [no]
     assert [p["code"] for p in approvals.approved_for("pco", NOW)] == [yes]
 

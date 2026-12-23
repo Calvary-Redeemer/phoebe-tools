@@ -7,8 +7,10 @@ How it works, start to finish:
    value and new value, as a small file and returns a short code such as P-7K2D. The check's
    Slack post ends with "✅ this post and I'll …  (P-7K2D)".
 2. Every few minutes a script with no AI in it asks Slack for the channel's recent messages
-   (shared/slack_read.py) and calls `find_approvals`: a proposal is approved when one of
-   Phoebe's own posts carries its code and a person has put a ✅ on that post.
+   (shared/slack_read.py) and calls `find_approvals`: a proposal is approved when a person
+   has put a ✅ on the check's own post, meaning Phoebe's first message carrying the code
+   after a check made or renewed the proposal. Anything that repeats the code later, a
+   chat reply from Phoebe included, doesn't count.
 3. The step that holds that system's credentials reads the approved file and makes the
    change, checking first that the old value is still there, and reads it back.
 
@@ -53,6 +55,8 @@ KINDS = {"song_quotes": "pco", "listing_add_passage": "sermonaudio"}    # kind o
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O or 1/I, so a code reads clearly
 _CODE = re.compile(r"^P-[A-HJ-NP-Z2-9]{4}$")
 _SLACK_ID = re.compile(r"^[UWB][A-Z0-9]{6,}$")
+# A check's post lands this soon after the time the check recorded (the early side is clock drift).
+_POST_EARLY, _POST_LATE = timedelta(minutes=2), timedelta(minutes=15)
 
 
 class ApprovalError(RuntimeError):
@@ -228,14 +232,17 @@ def propose(kind: str, about: str, changes: list[dict], made_by: str, now: datet
         if existing.get("kind") != kind:
             continue
         if existing.get("changes") == changes:
-            _write(_dir(OPEN) / f"{existing['code']}.json", {**existing, "expires": until})
+            _write(_dir(OPEN) / f"{existing['code']}.json", {
+                **existing, "expires": until,
+                "proposed_at": [*_proposed_at(existing), now.isoformat(timespec="seconds")]})
             return existing["code"]
         if existing.get("about") == about:
             _move(existing, OPEN, CLOSED, closed={"why": "replaced", "at": now.isoformat(timespec="seconds")})
     code = _new_code()
     _write(_dir(OPEN) / f"{code}.json", {
         "code": code, "kind": kind, "system": KINDS[kind], "about": about, "made_by": made_by,
-        "made": now.isoformat(timespec="seconds"), "expires": until, "changes": changes})
+        "made": now.isoformat(timespec="seconds"), "proposed_at": [now.isoformat(timespec="seconds")],
+        "expires": until, "changes": changes})
     return code
 
 
@@ -265,22 +272,40 @@ def _carries(message: dict, code: str) -> bool:
     return f"({code})" in text
 
 
+def _proposed_at(proposal: dict) -> list[str]:
+    """Each time a check made or renewed this proposal, and so posted it."""
+    return list(proposal.get("proposed_at") or [proposal.get("made")])
+
+
+def _check_posts(proposal: dict, mine: list[dict]) -> list[dict]:
+    """The messages a ✅ counts on: for each time a check proposed this, the first of
+    Phoebe's messages carrying the code just afterwards. `mine` is oldest first."""
+    carrying = [m for m in mine if _carries(m, proposal.get("code", ""))]
+    posts: list[dict] = []
+    for run in filter(None, map(_when, _proposed_at(proposal))):
+        start, end = (run - _POST_EARLY).timestamp(), (run + _POST_LATE).timestamp()
+        first = next((m for m in carrying if start <= float(m.get("ts") or 0) <= end), None)
+        if first is not None and first not in posts:
+            posts.append(first)
+    return posts
+
+
 def find_approvals(proposals: list[dict], messages: list[dict], config: Config,
                    full_reactions: Callable[[str], list[dict]] | None = None) -> dict[str, dict]:
     """Which waiting proposals a person has approved: {code: {"by": user ID, "message_ts": …}}.
 
-    A proposal is approved when one of Phoebe's own messages carries its code in brackets and
-    a ✅ on that message came from someone other than Phoebe (and, if approvers is a list, from
+    A proposal is approved when the check's own post (see `_check_posts`) carries its code in
+    brackets and a ✅ on that post came from someone other than Phoebe (and, if approvers is a list, from
     someone on it). A person's message that quotes the code counts for nothing. When Slack has
     shortened the list of who reacted, `full_reactions(ts)` fetches the whole list.
     """
     approved: dict[str, dict] = {}
-    mine = [m for m in messages if _is_phoebes(m, config)]
+    mine = sorted((m for m in messages if _is_phoebes(m, config)), key=lambda m: float(m.get("ts") or 0))
     for proposal in proposals:
         code = proposal.get("code", "")
-        for message in sorted(mine, key=lambda m: str(m.get("ts"))):
-            if code in approved or not _carries(message, code):
-                continue
+        for message in _check_posts(proposal, mine):
+            if code in approved:
+                break
             reactions = message.get("reactions") or []
             if full_reactions and any(r.get("name") == CHECK_MARK and r.get("count", 0) > len(r.get("users") or [])
                                       for r in reactions):
@@ -306,7 +331,7 @@ def record_approvals(reader, now: datetime, config: Config) -> list[str]:
     pending = waiting(now)
     if not pending:
         return []
-    since = min((_when(p.get("made")) or now) for p in pending).timestamp() - 60
+    since = (min((_when(p.get("made")) or now) for p in pending) - _POST_EARLY).timestamp()
     messages = reader.history(config.channel, since)
     found = find_approvals(pending, messages, config, lambda ts: reader.reactions(config.channel, ts))
     for proposal in pending:
