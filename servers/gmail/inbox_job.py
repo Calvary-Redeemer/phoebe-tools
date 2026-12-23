@@ -1,0 +1,131 @@
+"""Job C: read new info@ mail and say what needs a person. Run by phoebe-job-c.sh with no AI.
+
+    python -m servers.gmail.inbox_job                  post what is new since the last run
+    python -m servers.gmail.inbox_job --counts [--days N]
+                                                       numbers per category only; remembers nothing
+
+Reads Gmail only. Remembers Gmail message IDs, and nothing else, in
+$PHOEBE_STATE_DIR/cache/inbox_seen.json. Silent when nothing new needs a person.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import yaml
+
+from servers.gmail.client import GmailClient
+from servers.gmail.triage import CATEGORIES, Rules, classify, read_message
+from shared import inbox_report
+
+GROUP = ("info@redeemercolorado.com", "info@redeemer.faith")
+FIRST_RUN_DAYS = 2
+LOOK_BACK_DAYS = 7          # how far a later run looks, so a few days' outage loses nothing
+KEEP_IDS = 2000
+
+
+def load_settings(state: Path) -> dict[str, Any]:
+    """Optional inbox.yaml beside conventions.yaml."""
+    path = state / "inbox.yaml"
+    if not path.exists():
+        return {}
+    data = yaml.safe_load(path.read_text()) or {}
+    if not isinstance(data, dict):
+        raise ValueError("inbox.yaml is not a list of settings")
+    return data
+
+
+def rules_from(settings: dict[str, Any]) -> Rules:
+    def table(key: str) -> dict[str, tuple[str, ...]]:
+        entries = settings.get(key) or {}
+        unknown = set(entries) - set(CATEGORIES)
+        if unknown:
+            raise ValueError(f"inbox.yaml: no category called {sorted(unknown)[0]}")
+        return {name: tuple(str(v) for v in values) for name, values in entries.items()}
+
+    return Rules(keywords=table("keywords"), senders=table("senders"))
+
+
+def query(addresses: list[str], days: int) -> str:
+    terms = []
+    for address in addresses:
+        local, _, domain = address.partition("@")
+        terms += [f"to:{address}", f"cc:{address}", f"deliveredto:{address}", f"list:{local}.{domain}"]
+    return "{" + " ".join(terms) + "} -from:me -in:trash newer_than:" + f"{days}d"
+
+
+def seen_file(state: Path) -> Path:
+    return state / "cache" / "inbox_seen.json"
+
+
+def load_seen(state: Path) -> list[str] | None:
+    """None on the first run."""
+    try:
+        return list(json.loads(seen_file(state).read_text())["ids"])
+    except FileNotFoundError:
+        return None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def save_seen(state: Path, ids: list[str]) -> None:
+    path = seen_file(state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    part.write_text(json.dumps({"ids": ids[-KEEP_IDS:]}))
+    os.replace(part, path)
+
+
+def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | None = None) -> str | None:
+    settings = load_settings(state)
+    rules = rules_from(settings)
+    addresses = [str(a) for a in settings.get("addresses") or GROUP]
+    seen = None if counts_days else load_seen(state)
+    days = counts_days or (FIRST_RUN_DAYS if seen is None else LOOK_BACK_DAYS)
+    known = set(seen or [])
+    new = [i for i in client.list_ids(query(addresses, days)) if i not in known]
+    found = []
+    for message_id in reversed(new):              # oldest first
+        raw = client.message(message_id)          # a failed read stops the run; it is tried again
+        try:
+            mail = read_message(raw)
+            found.append((classify(mail, rules), mail.message_id))
+        except Exception:                          # one odd message must not block all the others
+            found.append(("look", ""))
+    if counts_days:
+        return inbox_report.counts(found)
+    mentions = {str(k): str(v) for k, v in (settings.get("mentions") or {}).items()}
+    text = inbox_report.post(found, now, mentions)
+    save_seen(state, (seen or []) + list(reversed(new)))
+    return text
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--counts", action="store_true")
+    parser.add_argument("--days", type=int, default=FIRST_RUN_DAYS)
+    args = parser.parse_args(argv)
+    state = Path(os.environ.get("PHOEBE_STATE_DIR", "/opt/data/phoebe-state"))
+    try:
+        client = GmailClient.from_env()
+        now = datetime.now(ZoneInfo("America/Denver"))
+        text = run(client, state, now, counts_days=max(1, args.days) if args.counts else None)
+    except Exception as exc:
+        # Only our own messages are printed: another error's text could quote a message.
+        from servers.gmail.client import GmailError
+        reason = str(exc) if isinstance(exc, (GmailError, ValueError)) else type(exc).__name__
+        print(reason, file=sys.stderr)
+        return 1
+    if text:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

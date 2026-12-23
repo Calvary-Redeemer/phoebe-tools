@@ -1,0 +1,172 @@
+"""Sort one info@ message into one category, with fixed rules and no AI.
+
+Why no AI: info@ mail and voicemail notices can contain member information, which must not
+leave the church, and Phoebe's chat model is a hosted one. The rules run on the NAS, and the
+result is one name from CATEGORIES, so nothing written in an email can change what Phoebe
+does beyond which of these names the message gets.
+
+Order matters: the rules fail toward a person. Anything that reads like a pastoral need wins
+over everything else, and anything no rule recognises is "look", never dropped.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import html
+import re
+from dataclasses import dataclass, field
+from email.utils import parseaddr
+from typing import Any
+
+# name -> heading in the post, in the order the post lists them.
+CATEGORIES = {
+    "pastoral": "Pastoral, please read soon",
+    "voicemail": "Voicemail",
+    "help": "Request for financial help",
+    "leadership": "Needs leadership",
+    "government": "Government notice",
+    "contact_form": "Website contact form",
+    "bill": "Bill or invoice",
+    "building": "Building use request",
+    "cfc": "CFC email",
+    "account": "Account or sign-in notice",
+    "look": "Needs a look (no rule matched)",
+    "vendor": "Vendor pitch or newsletter",
+    "spam": "Gmail marked it spam",
+}
+QUIET = ("vendor", "spam")          # counted, not linked
+MAX_BODY = 20_000
+
+# Whole words or phrases, matched against the subject and the body. Changing these changes
+# what gets flagged; inbox.yaml can add more without a code change.
+KEYWORDS: dict[str, tuple[str, ...]] = {
+    "pastoral": ("passed away", "funeral", "memorial service", "died", "death of", "hospice",
+                 "hospital", "cancer", "surgery", "miscarriage", "suicide", "suicidal", "crisis",
+                 "grieving", "grief", "divorce", "abuse", "counseling", "counselling",
+                 "please pray", "prayer request", "need to talk", "talk with a pastor",
+                 "speak with a pastor", "speak to a pastor"),
+    "help": ("financial assistance", "financial help", "help with rent", "help with my rent",
+             "pay my rent", "eviction", "utility bill", "shut off", "gas money", "bus ticket",
+             "benevolence", "help paying", "need food", "homeless"),
+    "leadership": ("lawsuit", "attorney", "subpoena", "complaint", "police", "insurance claim",
+                   "for the elders", "to the elders", "pastor matt", "media inquiry"),
+    "government": ("secretary of state", "internal revenue service", "county assessor",
+                   "department of revenue", "fire marshal", "city code", "periodic report"),
+    "contact_form": ("contact form", "new form submission", "new submission", "website inquiry"),
+    "bill": ("invoice", "amount due", "past due", "payment due", "balance due",
+             "your statement is ready", "autopay", "remittance"),
+    "building": ("building use", "rent your", "rent the church", "use your building",
+                 "use your facility", "use of your facility", "rent space", "space rental",
+                 "host our event", "wedding venue", "facility rental"),
+    "account": ("password reset", "reset your password", "verification code", "security code",
+                "security alert", "new sign-in", "one-time code"),
+    "vendor": ("lawn care", "landscaping", "janitorial", "cleaning services", "sound system",
+               "internet service", "free quote", "free estimate", "our services",
+               "schedule a demo", "book a call", "limited time offer", "seo", "web design",
+               "church software", "unsubscribe"),
+}
+ORDER = ("help", "leadership", "government", "contact_form", "bill", "building", "account")
+SENDER_DOMAINS = {"government": (".gov", ".state.co.us"), "cfc": ()}
+AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".amr")
+
+
+@dataclass
+class Rules:
+    """Additions from inbox.yaml."""
+    keywords: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    senders: dict[str, tuple[str, ...]] = field(default_factory=dict)   # category -> address or domain
+
+
+@dataclass
+class Mail:
+    sender: str          # address, lower case
+    subject: str
+    body: str
+    labels: frozenset[str]
+    attachments: tuple[tuple[str, str], ...]   # (mime type, file name)
+    message_id: str      # the RFC Message-ID, without brackets
+
+
+def _decode(data: str) -> str:
+    try:
+        return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+    except (binascii.Error, ValueError):
+        return ""
+
+
+def read_message(raw: dict[str, Any]) -> Mail:
+    """The parts of a Gmail API message the rules look at."""
+    payload = raw.get("payload") or {}
+    headers = {h.get("name", "").lower(): h.get("value", "") for h in payload.get("headers") or []}
+    plain: list[str] = []
+    rich: list[str] = []
+    attachments: list[tuple[str, str]] = []
+    stack = [payload]
+    while stack:
+        part = stack.pop(0)
+        mime = (part.get("mimeType") or "").lower()
+        name = part.get("filename") or ""
+        if name or mime.startswith("audio/"):
+            attachments.append((mime, name.lower()))
+        else:
+            data = (part.get("body") or {}).get("data")
+            if data and mime == "text/plain":
+                plain.append(_decode(data))
+            elif data and mime == "text/html":
+                text = re.sub(r"(?is)<(style|script)\b.*?</\1>", " ", _decode(data))
+                rich.append(html.unescape(re.sub(r"<[^>]+>", " ", text)))
+        stack.extend(part.get("parts") or [])
+    body = " ".join(plain or rich) or html.unescape(raw.get("snippet", ""))
+    # A group rewrites some outside senders to its own address and keeps the real one here.
+    sender = headers.get("x-original-from") or headers.get("reply-to") or headers.get("from", "")
+    return Mail(sender=parseaddr(sender)[1].lower(), subject=headers.get("subject", ""),
+                body=body[:MAX_BODY], labels=frozenset(raw.get("labelIds") or []),
+                attachments=tuple(attachments), message_id=headers.get("message-id", "").strip(" <>"))
+
+
+def _has(text: str, phrases: tuple[str, ...]) -> bool:
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(p.lower())}(?![a-z0-9])", text) for p in phrases)
+
+
+def _from(sender: str, entries: tuple[str, ...]) -> bool:
+    domain = sender.rpartition("@")[2]
+    for entry in (e.lower() for e in entries):
+        if entry.startswith("."):
+            if domain.endswith(entry):
+                return True
+        elif "@" in entry:
+            if sender == entry:
+                return True
+        elif domain == entry or domain.endswith("." + entry):
+            return True
+    return False
+
+
+def classify(mail: Mail, rules: Rules | None = None) -> str:
+    rules = rules or Rules()
+    text = re.sub(r"\s+", " ", f"{mail.subject}\n{mail.body}".lower().replace("’", "'"))
+
+    def words(category: str) -> bool:
+        return _has(text, KEYWORDS.get(category, ()) + rules.keywords.get(category, ()))
+
+    def sender(category: str) -> bool:
+        return _from(mail.sender, SENDER_DOMAINS.get(category, ()) + rules.senders.get(category, ()))
+
+    audio = any(m.startswith("audio/") or n.endswith(AUDIO_EXTENSIONS) for m, n in mail.attachments)
+    subject = mail.subject.lower()
+    if audio or sender("voicemail") or re.search(r"voice ?(mail|message)", subject):
+        return "voicemail"           # the audio is never opened
+    junk = "SPAM" in mail.labels
+    if words("pastoral"):
+        return "pastoral"            # even from the spam folder: a person decides
+    if junk:
+        return "spam"
+    for category in rules.senders:   # a sender the church has named outranks words
+        if category in CATEGORIES and sender(category):
+            return category
+    for category in ORDER:
+        if sender(category) or words(category):
+            return category
+    if words("vendor") or "CATEGORY_PROMOTIONS" in mail.labels:
+        return "vendor"
+    return "look"
