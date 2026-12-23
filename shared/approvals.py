@@ -51,7 +51,8 @@ CONFIG_VARS = ("APPROVALS_CONFIG_FILE", "PCO_CONVENTIONS_FILE")
 DIR, LEDGER = "approvals", "ledger.json"
 OPEN, APPROVED, DONE, CLOSED = "open", "approved", "done", "closed"
 CHECK_MARK = "white_check_mark"                     # Slack's name for ✅
-KINDS = {"song_quotes": "pco", "listing_add_passage": "sermonaudio"}    # kind of change -> the system it changes
+KINDS = {"song_quotes": "pco", "listing_add_passage": "sermonaudio",     # kind of change -> the system it changes
+         "youtube_video": "youtube"}
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O or 1/I, so a code reads clearly
 _CODE = re.compile(r"^P-[A-HJ-NP-Z2-9]{4}$")
 _SLACK_ID = re.compile(r"^[UWB][A-Z0-9]{6,}$")

@@ -86,3 +86,9 @@ approvals:
   kinds:
     song_quotes: true             # put a song title in this Sunday's plan in quotes
     listing_add_passage: true     # give Sunday's SermonAudio title its passage
+
+# Job E (Sunday's YouTube stream). Without channel_id the job refuses to run.
+youtube:
+  channel_id: ""
+  link: ""
+  footer: ""
