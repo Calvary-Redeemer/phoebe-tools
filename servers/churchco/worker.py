@@ -94,7 +94,7 @@ def fetch(drive, site: Site, now: datetime) -> dict:
             target.write_bytes(data)
             manifest["slides"] = {"id": record["id"], "name": record["name"], "sha256": digest,
                                   "file": str(target.relative_to(box("inbox"))),
-                                  "pages": drive_module.pdf_pages(data), "matched_by": record["matched_by"]}
+                                  "pages": drive_module.pdf_pages(data)}
     record = picked["questions"]
     if record:
         try:
@@ -104,8 +104,7 @@ def fetch(drive, site: Site, now: datetime) -> dict:
         except Exception as exc:
             problems.append(f"I couldn't read the questions in {record['name']}: {exc}.")
         else:
-            manifest["questions"] = {"id": record["id"], "name": record["name"], "items": items,
-                                     "matched_by": record["matched_by"]}
+            manifest["questions"] = {"id": record["id"], "name": record["name"], "items": items}
     manifest["current"] = site.current()
     website.write_file(box("inbox") / "manifest.json", manifest)
     return manifest

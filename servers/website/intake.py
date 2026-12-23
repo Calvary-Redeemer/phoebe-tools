@@ -71,14 +71,10 @@ def proposal_post(code: str, manifest: dict, changes: list[dict]) -> list[str]:
         slides = manifest["slides"]
         pages = f", {slides['pages']} pages" if slides.get("pages") else ""
         lines.append(f"Slides: <https://drive.google.com/file/d/{slides['id']}/view|{_safe(slides['name'])}>{pages}")
-        if slides.get("matched_by") == "upload time":
-            lines.append("(No date in the name; matched by upload time.)")
     if "heading" in fields:
         lines.append(f"Heading: {_safe(fields['heading']['new'])}")
     if "questions" in fields:
         lines.extend(_safe(q) for q in json.loads(fields["questions"]["new"]))
-        if manifest["questions"].get("matched_by") == "upload time":
-            lines.append("(Questions file has no date in its name; matched by upload time.)")
     what = []
     if any(f.startswith("slides") for f in fields):
         what.append("slides")

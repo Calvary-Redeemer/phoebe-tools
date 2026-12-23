@@ -52,7 +52,7 @@ class FakeSite:
         e = html.escape
         if path == "/sermon-application-questions/":
             items = "".join(f"<h3>{e(q)}</h3>" for q in self.questions)
-            return (f"<header><h1>Sermon Application Questions</h1><h3>{e(self.heading)}</h3></header>"
+            return (f"<style>h1,h3{{text-transform:capitalize}}</style><header><h1>Sermon Application Questions</h1><h3>{e(self.heading)}</h3></header>"
                     f"<section class='tcc-block block-basic'>{items}</section>")
         key = "sunday" if path == "/sunday/" else "sermons"
         return f"<a href='{e(self.pages[key])}'>Sermon Slides</a>"
@@ -96,7 +96,7 @@ LOGIN = """<label>Email address<input id=e></label><label>Password<input id=p ty
 b.onclick=async()=>{const r=await (await fetch('/api/signin',{method:'POST',body:JSON.stringify({password:p.value})})).json();
 if(r.ok)location.href='/admin'}</script>"""
 
-EDITOR_PAGE = """<!doctype html><meta charset=utf-8><div id=top><button type=button aria-label="Layers view">L</button>
+EDITOR_PAGE = """<!doctype html><meta charset=utf-8><style>h1,h3{text-transform:capitalize}</style><div id=top><button type=button aria-label="Layers view">L</button>
 <button type=button id=save>Save</button></div><div id=canvas></div><div id=layers hidden></div><div id=modal></div>
 <script>
 const S=__STATE__, $=(h)=>{const d=document.createElement('div');d.innerHTML=h;return d.firstElementChild};
@@ -133,7 +133,7 @@ function picker(box){
     const data=btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer())));
     const {url}=await (await fetch('/api/upload',{method:'POST',body:JSON.stringify({name:f.name,data})})).json();
     S.library.push(url);if(S.selects){box.value=url;d.remove()}else area.innerHTML='uploaded'}};}
-save.onclick=()=>{const hs=[...document.querySelectorAll('[data-editor-block-type=heading] [contenteditable]')].map(h=>h.innerText);
+save.onclick=()=>{const hs=[...document.querySelectorAll('[data-editor-block-type=heading] [contenteditable]')].map(h=>h.textContent);
   const a=document.querySelector('a[url]');
   fetch('/api/save',{method:'POST',body:JSON.stringify({page:S.page,heading:hs[1]||'',questions:hs.slice(2),url:a&&a.getAttribute('url')})})};
 </script>"""
