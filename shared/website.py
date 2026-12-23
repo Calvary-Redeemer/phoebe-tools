@@ -30,7 +30,10 @@ ZONE = ZoneInfo("America/Denver")
 PAGE_TITLE = "Sermon Application Questions"
 MAX_QUESTIONS, MAX_QUESTION_LENGTH = 12, 700
 MAX_SLIDES_BYTES = 25 * 1024 * 1024
-_DATED = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})\b")
+# 2026-12-13, or the US order: 12-13-26, 12/13/2026, 12.13.26. Both separators must match, so
+# a verse reference such as 11.1-16 isn't read as a date.
+_DATE = re.compile(r"(?<!\d)(?<!\d[-._/])(?:(\d{4})([-._/])(\d{1,2})\2(\d{1,2})"
+                   r"|(\d{1,2})([-._/])(\d{1,2})\6(\d{4}|\d{2}))(?!\d|[-._/]\d)")
 _NUMBERED = re.compile(r"^\s*(\d{1,2})\s*[.)]\s+(.*)$")
 _QUESTION_TYPES = (".docx", ".txt", ".pdf")
 GOOGLE_DOC = "application/vnd.google-apps.document"
@@ -42,40 +45,64 @@ def coming_sunday(now: datetime) -> date:
     return today + timedelta(days=(6 - today.weekday()) % 7)
 
 
+def name_date(name: str) -> date | None:
+    """The one date in a file's name, or None: no full date, not a real one, or two that differ."""
+    found = set()
+    for match in _DATE.finditer(name):
+        if match.group(1):
+            year, month, day = match.group(1, 3, 4)
+        else:
+            month, day, year = match.group(5, 7, 8)
+        try:
+            found.add(date(int(year) + (2000 if len(year) == 2 else 0), int(month), int(day)))
+        except ValueError:
+            return None
+    return found.pop() if len(found) == 1 else None
+
+
+def _added_lately(record: dict, sunday: date) -> bool:
+    """Added since noon on the Sunday before: someone probably means it for this week."""
+    try:
+        created = datetime.fromisoformat(str(record.get("createdTime")).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return created >= datetime.combine(sunday - timedelta(days=7), time(12), ZONE)
+
+
 def match_files(files: list[dict], sunday: date) -> tuple[dict, list[str]]:
     """Pick this Sunday's slides and questions from a folder listing.
 
-    `files` are Drive records (id, name, mimeType, createdTime, modifiedTime). A date at the
-    start of a name decides which Sunday a file is for. A file with no date counts for the
-    coming Sunday if it was added after noon on the Sunday before. Two files of one sort
-    with different names: neither is used. Returns ({"slides": record or None, "questions":
-    record or None}, problems). Each picked record gains "matched_by".
+    `files` are Drive records (id, name, mimeType, createdTime, modifiedTime). Only the date
+    in a file's name says which Sunday it is for; nothing is guessed. A newly added file
+    whose date is missing, unclear, past or not a Sunday is reported instead. Two files of
+    one sort with different names: neither is used. Returns ({"slides": record or None,
+    "questions": record or None}, problems).
     """
-    cutoff = datetime.combine(sunday - timedelta(days=7), time(12), ZONE)
     found: dict[str, list[dict]] = {"slides": [], "questions": []}
+    unused: list[str] = []
     for record in files:
         name = str(record.get("name") or "")
-        dated = _DATED.match(name)
-        if dated:
-            if dated.group(1) != sunday.isoformat():
-                continue
-            how = "name"
-        else:
-            try:
-                created = datetime.fromisoformat(str(record.get("createdTime")).replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            if created < cutoff:
-                continue
-            how = "upload time"
         lower = name.casefold()
-        is_pdf = lower.endswith(".pdf") or record.get("mimeType") == "application/pdf"
         if "question" in lower:
-            if record.get("mimeType") == GOOGLE_DOC or lower.endswith(_QUESTION_TYPES):
-                found["questions"].append({**record, "matched_by": how})
-        elif is_pdf:
-            found["slides"].append({**record, "matched_by": how})
-    picked, problems = {}, []
+            if record.get("mimeType") != GOOGLE_DOC and not lower.endswith(_QUESTION_TYPES):
+                continue
+            sort = "questions"
+        elif lower.endswith(".pdf") or record.get("mimeType") == "application/pdf":
+            sort = "slides"
+        else:
+            continue
+        dated = name_date(name)
+        if dated == sunday:
+            found[sort].append(record)
+        elif not _added_lately(record, sunday):
+            continue
+        elif dated is None:
+            unused.append(f"I didn't use {name}: I can't tell which Sunday it's for. "
+                          f"Put the date in its name, like {sunday.month}-{sunday.day}-{sunday:%y}.")
+        elif dated < sunday or dated.weekday() != 6:
+            unused.append(f"I didn't use {name}: it's dated {dated:%a %b} {dated.day}, {dated.year}, "
+                          f"and this Sunday is {sunday:%b} {sunday.day}, {sunday.year}.")
+    picked, problems = {}, sorted(unused)
     for sort, records in found.items():
         names = sorted({str(r.get("name")).casefold() for r in records})
         if len(names) > 1:

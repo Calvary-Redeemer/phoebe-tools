@@ -3,7 +3,8 @@
 **Not deployed.** Built Dec 23, 2026; the editor steps are tested only against stand-in pages.
 
 An elder saves the week's Canva exports in **Sermon Website Uploads** (Elders and Tech shared
-drive). Name them with the Sunday's date: `2027-01-03 slides.pdf`, `2027-01-03 questions.docx`.
+drive). Put the Sunday's date in each name: `1-3-27 slides.pdf`, `1-3-27 questions.docx`
+(`2027-01-03` works too). A file without a clear date is not used, and Phoebe says so.
 Phoebe posts what she found; a ✅ on that post publishes it.
 
 | Part | Where | Holds |

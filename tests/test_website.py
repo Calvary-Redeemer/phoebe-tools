@@ -18,19 +18,34 @@ def rec(name, created="2026-12-30T12:00:00Z", modified=None, mime="application/p
     return {"id": id, "name": name, "mimeType": mime, "createdTime": created, "modifiedTime": modified or created}
 
 
-def test_the_date_in_the_name_or_the_upload_time_decides_the_sunday():
+@pytest.mark.parametrize("name", ["2027-01-03 slides.pdf", "1-3-27 slides.pdf", "01-03-2027 slides.pdf",
+                                  "1.3.27 slides.pdf", "1/3/27 slides.pdf", "Slides_01_03_27.pdf",
+                                  "Sermon Application Questions 1-3-27.pdf", "1-3-27 Isaiah 11.1-16 questions.pdf"])
+def test_us_and_iso_dates_in_a_name_are_read(name):
+    assert website.name_date(name) == SUNDAY
+
+
+@pytest.mark.parametrize("name", ["slides.pdf", "1-3 slides.pdf", "27-01-03 slides.pdf", "Isaiah 11.1-16.pdf",
+                                  "Advent-2026-Presentation-3.pdf", "13-45-26.pdf", "1-3-27 and 1-10-27.pdf"])
+def test_a_missing_or_unclear_date_is_not_guessed(name):
+    assert website.name_date(name) is None
+
+
+def test_only_the_named_date_picks_a_file_and_new_files_that_miss_are_said():
     picked, problems = website.match_files(
-        [rec("2027-01-03 slides.pdf"), rec("2027-01-10 slides.pdf"), rec("Sermon questions.docx", mime="x"),
-         rec("Advent.pdf", created="2026-12-20T12:00:00Z")], SUNDAY)
-    assert problems == []
-    assert picked["slides"]["name"] == "2027-01-03 slides.pdf" and picked["slides"]["matched_by"] == "name"
-    assert picked["questions"]["matched_by"] == "upload time"
+        [rec("1-3-27 slides.pdf"), rec("1-10-27 slides.pdf"), rec("Sermon questions.docx", mime="x"),
+         rec("12-13-26 Sermon Application Questions.docx", mime="x"), rec("1-2-27 slides.pdf"),
+         rec("Old bulletin.pdf", created="2026-12-20T12:00:00Z")], SUNDAY)
+    assert picked["slides"]["name"] == "1-3-27 slides.pdf" and picked["questions"] is None
+    text = " ".join(problems)
+    assert len(problems) == 3 and "like 1-3-27" in text and "Sun Dec 13, 2026" in text and "Sat Jan 2" in text
+    assert "1-10-27" not in text and "bulletin" not in text
 
 
 def test_two_different_files_of_one_sort_use_neither_and_the_same_name_takes_the_newest():
-    picked, problems = website.match_files([rec("a.pdf"), rec("b.pdf")], SUNDAY)
-    assert picked["slides"] is None and "more than one slides file (a.pdf, b.pdf)" in problems[0]
-    picked, _ = website.match_files([rec("a.pdf", id="1"), rec("a.pdf", id="2", modified="2026-12-31T00:00:00Z")], SUNDAY)
+    picked, problems = website.match_files([rec("1-3-27 a.pdf"), rec("1-3-27 b.pdf")], SUNDAY)
+    assert picked["slides"] is None and "more than one slides file (1-3-27 a.pdf, 1-3-27 b.pdf)" in problems[0]
+    picked, _ = website.match_files([rec("1-3-27 a.pdf", id="1"), rec("1-3-27 a.pdf", id="2", modified="2026-12-31T00:00:00Z")], SUNDAY)
     assert picked["slides"]["id"] == "2"
 
 
