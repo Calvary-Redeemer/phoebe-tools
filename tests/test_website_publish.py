@@ -223,6 +223,7 @@ def test_nothing_is_published_unless_the_switch_is_on(state, fake, run, folder, 
     assert not (state / "website" / "outbox" / "P-AAAA.json").exists()
 
 
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="needs Linux, like the container")
 def test_a_switch_file_saved_as_a_new_file_counts_as_off(state, monkeypatch):
     path = state / "conventions.yaml"
     held = os.open(path, os.O_RDONLY)          # what a single-file mount keeps showing
