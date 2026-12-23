@@ -84,9 +84,10 @@ def fetch(drive, site: Site, now: datetime) -> dict:
                 "slides": None, "questions": None, "problems": problems, "published": _published()}
     record = picked["slides"]
     if record:
-        data = drive.download(record)
-        if not data.startswith(b"%PDF") or len(data) > website.MAX_SLIDES_BYTES:
-            problems.append(f"{record['name']} isn't a PDF of 25 MB or less.")
+        limit = website.MAX_SLIDES_BYTES
+        data = drive.download(record) if int(record.get("size") or 0) <= limit else None
+        if data is None or not data.startswith(b"%PDF") or len(data) > limit:
+            problems.append(f"{record['name']} isn't a PDF of {limit // 1024 // 1024} MB or less.")
         else:
             digest = hashlib.sha256(data).hexdigest()
             target = box("inbox") / sunday.isoformat() / f"{sunday.isoformat()}-slides-{digest[:8]}.pdf"

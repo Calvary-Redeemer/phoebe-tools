@@ -88,7 +88,7 @@ class Drive:
     def download(self, record: dict) -> bytes:
         """A file's bytes; a Google Doc comes as plain text."""
         if int(record.get("size") or 0) > website.MAX_SLIDES_BYTES:
-            raise DriveError(f"{record.get('name')} is larger than 25 MB.")
+            raise DriveError(f"{record.get('name')} is larger than {website.MAX_SLIDES_BYTES // 1024 // 1024} MB.")
         if record.get("mimeType") == website.GOOGLE_DOC:
             return self._get(f"/files/{record['id']}/export", {"mimeType": "text/plain"}).content
         return self._get(f"/files/{record['id']}", {"alt": "media", "supportsAllDrives": "true"}).content

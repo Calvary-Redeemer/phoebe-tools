@@ -29,7 +29,7 @@ KIND, SYSTEM = "website_sermon", "churchco"
 ZONE = ZoneInfo("America/Denver")
 PAGE_TITLE = "Sermon Application Questions"
 MAX_QUESTIONS, MAX_QUESTION_LENGTH = 12, 700
-MAX_SLIDES_BYTES = 25 * 1024 * 1024
+MAX_SLIDES_BYTES = 150 * 1024 * 1024    # real Canva exports run past 50 MB
 # 2026-12-13, or the US order: 12-13-26, 12/13/2026, 12.13.26. Both separators must match, so
 # a verse reference such as 11.1-16 isn't read as a date.
 _DATE = re.compile(r"(?<!\d)(?<!\d[-._/])(?:(\d{4})([-._/])(\d{1,2})\2(\d{1,2})"
