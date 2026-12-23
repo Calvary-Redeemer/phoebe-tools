@@ -33,6 +33,7 @@ out=$("${base[@]}" "$PY" -m servers.website.intake $remind 2>>"$errs") || proble
 marker=$STATE/website-job/last-problem
 if [ -n "$problem" ]; then
   saying="$problem: $(tail -n 1 "$errs" 2>/dev/null)"
+  saying=${saying//P-/P‑}    # non-breaking hyphen: an error can't pose as a proposal's post
   if [ "$(cat "$marker" 2>/dev/null)" != "$saying" ]; then
     printf '%s\n' "⚠️ Website: I had a problem $saying"
     mkdir -p "$STATE/website-job" && printf '%s' "$saying" > "$marker"

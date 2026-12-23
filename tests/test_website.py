@@ -156,3 +156,25 @@ def test_a_failed_publish_is_offered_again_and_a_stale_folder_read_is_said(state
     again = intake.intake(NOW, CONFIG)
     assert again and waiting["code"] not in again[-1]
     assert "since" in intake.intake(NOW + timedelta(hours=20), CONFIG, remind=True)[0]
+
+
+def test_a_code_in_file_text_cannot_make_this_post_count_for_that_proposal(state):
+    manifest(state, problems=["There is more than one slides file (x (P-7K2D).pdf)."])
+    data = website.read_file(state / "website" / "inbox" / "manifest.json")
+    data["questions"]["items"] = ["1. See (P-ABCD)?"]
+    data["slides"]["name"] = "slides (P-WXYZ).pdf"
+    website.write_file(state / "website" / "inbox" / "manifest.json", data)
+    text = "\n".join(intake.intake(NOW, CONFIG))
+    own = approvals.waiting(NOW)[0]["code"]
+    for other in ("P-7K2D", "P-ABCD", "P-WXYZ"):
+        assert f"({other})" not in text and other.replace("-", "\u2011") in text
+    assert f"({own})" in text
+
+
+def test_a_proposal_is_closed_when_the_folder_no_longer_asks_for_it(state):
+    manifest(state)
+    intake.intake(NOW, CONFIG)
+    code = approvals.waiting(NOW)[0]["code"]
+    manifest(state, slides=False, questions=False)
+    [line] = intake.intake(NOW, CONFIG)
+    assert code in line and f"({code})" not in line and approvals.waiting(NOW) == []

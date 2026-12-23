@@ -31,6 +31,10 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(site_module, "TIMEOUT", 3000)
     folder = tmp_path / "website" / "inbox" / "2027-01-03"
     folder.mkdir(parents=True)
+    switch = tmp_path / "conventions.yaml"
+    switch.write_text("approvals:\n  enabled: true\n  channel: C1\n  bot_user: U0PHOEBE\n"
+                      "  kinds:\n    website_sermon: true\n")
+    monkeypatch.setenv("APPROVALS_CONFIG_FILE", str(switch))
     (folder / f"2027-01-03-slides-{sha(PDF)[:8]}.pdf").write_bytes(PDF)
     return tmp_path
 
@@ -56,11 +60,41 @@ def open_site(browser, fake, monkeypatch):
     return opener
 
 
+class FakeDrive:
+    """The folder as it was posted: the slides, and whatever questions were approved."""
+
+    def __init__(self):
+        self.slides, self.questions = PDF, None
+
+    def files(self):
+        found = []
+        if self.slides is not None:
+            found.append({"id": "d1", "name": "2027-01-03 slides.pdf", "mimeType": "application/pdf"})
+        if self.questions is not None:
+            found.append({"id": "d2", "name": "2027-01-03 questions.txt", "mimeType": "text/plain"})
+        return found
+
+    def download(self, record):
+        return self.slides if record["id"] == "d1" else "\n".join(self.questions).encode()
+
+
+@pytest.fixture
+def folder():
+    return FakeDrive()
+
+
+@pytest.fixture
+def run(folder, open_site):
+    def publish(now=NOW):
+        return worker.publish_approved(open_site, now, lambda: folder)
+    return publish
+
+
 def proposal(fake, questions=("1. New one?", "2. New two?", "3. New three?"), slides=True, code="P-AAAA"):
     changes = []
     if slides:
         changes += [{"system": "churchco", "field": f"slides_{k}", "sunday": "2027-01-03", "old": fake.pages[k],
-                     "new": f"sha256:{sha(PDF)} 2027-01-03 slides.pdf"} for k in ("sunday", "sermons")]
+                     "new": f"sha256:{sha(PDF)} 2027-01-03 slides.pdf", "file_id": "d1"} for k in ("sunday", "sermons")]
     if questions:
         changes += [
             {"system": "churchco", "field": "heading", "sunday": "2027-01-03", "old": fake.heading,
@@ -71,74 +105,77 @@ def proposal(fake, questions=("1. New one?", "2. New two?", "3. New three?"), sl
             "approved": {"by": "U0PERSON"}, "expires": (NOW + timedelta(days=3)).isoformat()}
 
 
-def approve(state, item):
+def approve(state, item, folder=None):
+    wanted = next((c["new"] for c in item["changes"] if c["field"] == "questions"), None)
+    if folder is not None and wanted:
+        folder.questions = json.loads(wanted)
     website.write_file(state / "approvals" / "approved" / f"{item['code']}.json", item)
 
 
 @pytest.mark.parametrize("selects", [True, False])
-def test_an_approved_change_is_published_and_read_back(state, fake, open_site, selects):
+def test_an_approved_change_is_published_and_read_back(state, fake, run, folder, selects):
     fake.upload_selects = selects
-    approve(state, proposal(fake))
-    [result] = worker.publish_approved(open_site, NOW)
+    approve(state, proposal(fake), folder)
+    [result] = run()
     assert result["problems"] == [] and len(result["applied"]) == 4
     assert fake.saves == ["questions", "sunday", "sermons"]
     assert fake.heading == 'Luke 2.8-20: "Good News"' and fake.questions[0] == "1. New one?"
     assert fake.pages["sunday"] == fake.pages["sermons"] and fake.files[fake.pages["sunday"]] == PDF
     assert website.read_file(state / "website" / "published.json") == {sha(PDF): fake.pages["sunday"]}
-    assert worker.publish_approved(open_site, NOW) == [] and len(fake.saves) == 3       # once only
+    assert run() == [] and len(fake.saves) == 3       # once only
 
 
 @pytest.mark.parametrize("questions", [["1. Only one?"], ["1. A?", "2. B?", "3. C?", "4. D?", "5. E?"]])
-def test_fewer_or_more_questions_delete_or_duplicate_lines(state, fake, open_site, questions):
-    approve(state, proposal(fake, questions, slides=False))
-    [result] = worker.publish_approved(open_site, NOW)
+def test_fewer_or_more_questions_delete_or_duplicate_lines(state, fake, run, folder, questions):
+    approve(state, proposal(fake, questions, slides=False), folder)
+    [result] = run()
     assert result["problems"] == [] and fake.questions == questions
 
 
 @pytest.mark.parametrize("broken", ["button", "two-buttons"])
-def test_a_changed_layout_stops_before_anything_is_saved(state, fake, open_site, broken):
+def test_a_changed_layout_stops_before_anything_is_saved(state, fake, run, folder, broken):
     fake.broken = {broken}
-    approve(state, proposal(fake))
-    [result] = worker.publish_approved(open_site, NOW)
+    approve(state, proposal(fake), folder)
+    [result] = run()
     assert fake.saves == [] and result["applied"] == [] and "Sermon Slides button" in result["problems"][0]
     assert len(fake.files) == 1                                                        # nothing uploaded
 
 
-def test_a_page_someone_edited_since_the_post_is_left_alone(state, fake, open_site):
+def test_a_page_someone_edited_since_the_post_is_left_alone(state, fake, run, folder):
     item = proposal(fake)
     fake.questions = ["1. Edited by hand?"]
-    approve(state, item)
-    [result] = worker.publish_approved(open_site, NOW)
+    approve(state, item, folder)
+    [result] = run()
     assert fake.saves == [] and "changed since the post" in result["problems"][0]
 
 
-def test_a_save_that_does_not_stick_stops_and_says_so(state, fake, open_site):
+def test_a_save_that_does_not_stick_stops_and_says_so(state, fake, run, folder):
     fake.broken = {"save-ignored"}
-    approve(state, proposal(fake))
-    [result] = worker.publish_approved(open_site, NOW)
+    approve(state, proposal(fake), folder)
+    [result] = run()
     assert fake.saves == ["questions"] and result["applied"] == []
     assert "didn't keep the new text" in result["problems"][0]
 
 
-def test_a_swapped_slides_file_is_never_uploaded(state, fake, open_site):
+def test_a_swapped_slides_file_is_never_uploaded(state, fake, run, folder):
     next((state / "website" / "inbox" / "2027-01-03").glob("*.pdf")).write_bytes(b"%PDF-other")
-    approve(state, proposal(fake))
-    [result] = worker.publish_approved(open_site, NOW)
+    approve(state, proposal(fake), folder)
+    [result] = run()
     assert fake.saves == [] and len(fake.files) == 1 and "isn't the one" in result["problems"][0]
 
 
 @pytest.mark.parametrize("later", [timedelta(days=4), timedelta(days=30)])
-def test_an_old_approval_publishes_nothing(state, fake, open_site, later):
-    approve(state, proposal(fake))
-    [result] = worker.publish_approved(open_site, NOW + later)
+def test_an_old_approval_publishes_nothing(state, fake, run, folder, later):
+    approve(state, proposal(fake), folder)
+    [result] = run(NOW + later)
     assert fake.saves == [] and "didn't publish" in result["problems"][0]
 
 
-def test_an_interrupted_run_is_reported_not_repeated(state, fake, open_site):
-    approve(state, proposal(fake))
+def test_an_interrupted_run_is_reported_not_repeated(state, fake, run, folder):
+    approve(state, proposal(fake), folder)
     website.write_file(state / "website" / "outbox" / "P-AAAA.json",
                        {"code": "P-AAAA", "status": "started", "applied": [], "problems": []})
-    assert worker.publish_approved(open_site, NOW) == [] and fake.saves == []
+    assert run() == [] and fake.saves == []
     assert "interrupted" in website.read_file(state / "website" / "outbox" / "P-AAAA.json")["problems"][0]
 
 
@@ -153,3 +190,45 @@ def test_the_check_signs_in_reads_and_changes_nothing(state, fake, open_site):
 def test_a_wrong_password_is_said_plainly(state, fake, open_site):
     fake.signed_in, fake.password = False, "different"
     assert "sign-in didn't go through" in worker.check(open_site)[0]
+
+
+@pytest.mark.parametrize("what", ["slides-replaced", "slides-removed", "questions-edited", "questions-removed"])
+def test_a_folder_that_changed_after_the_post_publishes_nothing(state, fake, run, folder, what):
+    approve(state, proposal(fake), folder)
+    if what == "slides-replaced":
+        folder.slides = b"%PDF-corrected"
+    elif what == "slides-removed":
+        folder.slides = None
+    elif what == "questions-edited":
+        folder.questions = ["1. Something else?"]
+    else:
+        folder.questions = None
+    [result] = run()
+    assert fake.saves == [] and len(fake.files) == 1 and "changed or was removed" in result["problems"][0]
+
+
+@pytest.mark.parametrize("switch", ["off", "damaged", "missing", "unset"])
+def test_nothing_is_published_unless_the_switch_is_on(state, fake, run, folder, monkeypatch, switch):
+    approve(state, proposal(fake), folder)
+    path = state / "conventions.yaml"
+    if switch == "off":
+        path.write_text(path.read_text().replace("website_sermon: true", "website_sermon: false"))
+    elif switch == "damaged":
+        path.write_text("approvals: [")
+    elif switch == "missing":
+        path.unlink()
+    else:
+        monkeypatch.delenv("APPROVALS_CONFIG_FILE")
+    assert run() == [] and fake.saves == []
+    assert not (state / "website" / "outbox" / "P-AAAA.json").exists()
+
+
+def test_a_switch_file_saved_as_a_new_file_counts_as_off(state, monkeypatch):
+    path = state / "conventions.yaml"
+    held = os.open(path, os.O_RDONLY)          # what a single-file mount keeps showing
+    try:
+        path.unlink()
+        monkeypatch.setenv("APPROVALS_CONFIG_FILE", f"/proc/self/fd/{held}")
+        assert worker.switch_replaced() and not worker.switch_on()
+    finally:
+        os.close(held)

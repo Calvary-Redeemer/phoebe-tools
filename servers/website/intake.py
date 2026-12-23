@@ -10,6 +10,7 @@ posted to the channel. Needs PHOEBE_STATE_DIR and PCO_CONVENTIONS_FILE (approval
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -21,8 +22,11 @@ _FIELD_NAMES = {"slides_sunday": "the slides link on This Sunday", "slides_sermo
 
 
 def _safe(text: str) -> str:
-    """Text from a file, shown in Slack: it can't become a link, a mention, or formatting markup."""
-    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    """Text from a file, shown in Slack: one line, no links or mentions, and nothing that reads
+    as a proposal code. A code gets a non-breaking hyphen: it looks the same to a person, but
+    the ✅ gate can't mistake this post for that proposal's."""
+    text = re.sub(r"(?i)\bP-(?=[A-Z0-9]{4})", "P\u2011", " ".join(str(text).split()))
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def build_changes(manifest: dict, heading: dict | None) -> tuple[list[dict], list[str]]:
@@ -41,6 +45,7 @@ def build_changes(manifest: dict, heading: dict | None) -> tuple[list[dict], lis
             old = current.get(field) or ""
             if old and old != published:
                 change(field, old, f"sha256:{slides['sha256']} {slides['name']}")
+                changes[-1]["file_id"] = slides["id"]
     questions = manifest.get("questions")
     if questions:
         if not heading or heading.get("sunday") != manifest["sunday"] or not heading.get("heading"):
@@ -145,6 +150,9 @@ def intake(now: datetime, config: approvals.Config, remind: bool = False) -> lis
         return [f"⚠️ Website: I haven't been able to look in the folder since {checked.astimezone(website.ZONE):%a %H:%M}."]
     changes, problems = build_changes(manifest, heading)
     lines: list[str] = []
+    stale = approvals.withdraw(website.KIND, changes, now)
+    if stale and not changes:
+        lines.append(f"Website: what's in the folder changed, so a ✅ on {', '.join(stale)} no longer does anything.")
     if changes and not _already(changes, now):
         code = approvals.propose(website.KIND, f"website {sunday}", changes, "website", now, config)
         if code:
@@ -185,7 +193,7 @@ def main(argv: list[str]) -> int:
         if lines:
             print("\n".join(lines))
     except Exception as exc:
-        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"{type(exc).__name__}: {_safe(exc)}", file=sys.stderr)
         return 1
     return 0
 

@@ -2,6 +2,7 @@
 # Before the first start, as the hermes user, make the folders it mounts, or Docker creates
 # them owned by root:
 #   data/phoebe-state/website   data/phoebe-state/approvals/approved   website-secrets
+# data/phoebe-state/conventions.yaml must already exist: it holds the off switch.
 services:
   phoebe-website:
     build: ./tools/deploy/website
@@ -18,9 +19,11 @@ services:
       PYTHONPATH: /opt/tools
       PHOEBE_STATE_DIR: /state
       WEBSITE_SECRETS_DIR: /opt/website-secrets
+      APPROVALS_CONFIG_FILE: /state/conventions.yaml
       # WEBSITE_FOLDER_ID: ""   # only if the folder can't be found by its name
     volumes:
       - /volume2/docker/hermes/tools:/opt/tools:ro
       - /volume2/docker/hermes/website-secrets:/opt/website-secrets
+      - /volume2/docker/hermes/data/phoebe-state/conventions.yaml:/state/conventions.yaml:ro
       - /volume2/docker/hermes/data/phoebe-state/website:/state/website
       - /volume2/docker/hermes/data/phoebe-state/approvals/approved:/state/approvals/approved:ro
