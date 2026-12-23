@@ -12,6 +12,7 @@ import time
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 import httpx
 import jwt
@@ -94,6 +95,19 @@ class Drive:
         return self._get(f"/files/{record['id']}", {"alt": "media", "supportsAllDrives": "true"}).content
 
 
+def _parse_without_dtd(data: bytes) -> ElementTree.Element:
+    """Parse a Word file's XML, refusing any that declares a DTD. Word never writes one, and a
+    DTD's entities are how a small file balloons in memory. The parser itself is asked, so a
+    different text encoding can't hide the declaration."""
+    def refuse(*_):
+        raise ValueError("the Word file declares a DTD, which Word never does")
+
+    check = expat.ParserCreate()
+    check.StartDoctypeDeclHandler = refuse
+    check.Parse(data, True)
+    return ElementTree.fromstring(data)
+
+
 def question_lines(record: dict, data: bytes) -> list[tuple[str, bool]]:
     """(text, is a list item) for each line of a questions file."""
     name = str(record.get("name") or "").casefold()
@@ -101,7 +115,7 @@ def question_lines(record: dict, data: bytes) -> list[tuple[str, bool]]:
         with zipfile.ZipFile(io.BytesIO(data)) as docx:
             if docx.getinfo("word/document.xml").file_size > 5_000_000:
                 raise ValueError("the Word file is unexpectedly large")
-            root = ElementTree.fromstring(docx.read("word/document.xml"))
+            root = _parse_without_dtd(docx.read("word/document.xml"))
         return [("".join(t.text or "" for t in p.iter(f"{_W}t")), p.find(f"{_W}pPr/{_W}numPr") is not None)
                 for p in root.iter(f"{_W}p")]
     if record.get("mimeType") != website.GOOGLE_DOC and name.endswith(".pdf"):

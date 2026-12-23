@@ -213,3 +213,19 @@ def test_an_oversized_slides_file_is_reported_without_downloading_it(state):
 
     manifest = worker.fetch(Drive(), Site(), datetime.now(timezone.utc))
     assert manifest["slides"] is None and "150 MB or less" in manifest["problems"][0]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_a_word_file_that_declares_a_dtd_is_refused_before_anything_expands(encoding):
+    pytest.importorskip("httpx")
+    pytest.importorskip("jwt")
+    from servers.churchco import drive
+
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    xml = (f'<?xml version="1.0" encoding="{encoding}"?><!DOCTYPE d [<!ENTITY a "{"x" * 10_000}">]>'
+           f'<w:document {w}><w:body><w:p><w:r><w:t>1. {"&a;" * 700}</w:t></w:r></w:p></w:body></w:document>')
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as docx:
+        docx.writestr("word/document.xml", xml.encode(encoding))
+    with pytest.raises(ValueError, match="DTD"):
+        drive.question_lines({"name": "q.docx"}, buffer.getvalue())
