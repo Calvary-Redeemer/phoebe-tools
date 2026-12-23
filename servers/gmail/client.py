@@ -26,6 +26,12 @@ ALLOWED_SCOPES = frozenset({"https://www.googleapis.com/auth/gmail.readonly"})
 TOKEN_FILE_VAR = "GMAIL_TOKEN_FILE"
 USER_AGENT = "phoebe-tools (Calvary Redeemer church admin agent)"
 MAX_RETRIES = 3
+# Google allows 6,000 quota units a minute for one user, and reading a whole message costs 60.
+# A few reads go at once; after that they are spaced to stay near 75 a minute.
+BURST_READS = 20
+SECONDS_PER_READ = 0.8
+RATE_WAITS = (15, 30, 60)          # long enough for the one-minute window to pass
+RATE_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 REMINT = "Re-mint it with `python mint_token.py gmail` and copy it to the NAS."
 
 
@@ -49,6 +55,14 @@ def load_token_file(path: str | os.PathLike | None = None) -> dict[str, str]:
     return {k: data[k] for k in ("refresh_token", "client_id", "client_secret")}
 
 
+def _rate_limited(resp: httpx.Response) -> bool:
+    try:
+        errors = resp.json()["error"]["errors"]
+        return any(e.get("reason") in RATE_REASONS for e in errors)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 class GmailClient:
     def __init__(self, refresh_token: str, client_id: str, client_secret: str, *,
                  transport: httpx.BaseTransport | None = None,
@@ -59,6 +73,7 @@ class GmailClient:
                                   timeout=30.0, transport=transport)
         self._sleep = sleep
         self._access_token: str | None = None
+        self._reads = 0
 
     @classmethod
     def from_env(cls) -> "GmailClient":
@@ -88,9 +103,15 @@ class GmailClient:
                                       headers={"Authorization": f"Bearer {self._token()}"})
             except httpx.HTTPError as exc:
                 raise GmailError(f"Could not reach Gmail: {type(exc).__name__}") from exc
-            if resp.status_code in (429, 500, 502, 503) and attempt < MAX_RETRIES:
+            limited = resp.status_code == 429 or (resp.status_code == 403 and _rate_limited(resp))
+            if limited and attempt < MAX_RETRIES:
+                self._sleep(float(resp.headers.get("Retry-After", RATE_WAITS[attempt])))
+                continue
+            if resp.status_code in (500, 502, 503) and attempt < MAX_RETRIES:
                 self._sleep(float(resp.headers.get("Retry-After", 2 ** attempt)))
                 continue
+            if limited:
+                raise GmailError("Gmail says Phoebe is reading too fast; the next run will try again.")
             if resp.status_code >= 400:
                 raise GmailError(f"Gmail returned HTTP {resp.status_code}.")
             return resp.json()
@@ -114,6 +135,9 @@ class GmailClient:
     def message(self, message_id: str) -> dict[str, Any]:
         if not message_id.isalnum():
             raise GmailError("Gmail returned a message ID in an unexpected form.")
+        self._reads += 1
+        if self._reads > BURST_READS:
+            self._sleep(SECONDS_PER_READ)
         return self._get(f"{MESSAGES_API}/{message_id}", {"format": "full"})
 
     def close(self) -> None:
