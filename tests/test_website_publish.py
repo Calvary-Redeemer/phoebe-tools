@@ -29,6 +29,7 @@ def browser():
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("PHOEBE_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(site_module, "TIMEOUT", 3000)
+    monkeypatch.setattr(site_module, "SETTLE", 400)
     folder = tmp_path / "website" / "inbox" / "2027-01-03"
     folder.mkdir(parents=True)
     switch = tmp_path / "conventions.yaml"
@@ -240,3 +241,60 @@ def test_a_switch_file_saved_as_a_new_file_counts_as_off(state, monkeypatch):
         assert worker.switch_replaced() and not worker.switch_on()
     finally:
         os.close(held)
+
+
+def library(fake, data, number=9):
+    """A file already in the media library under the name this upload would use."""
+    url = f"https://media.thechurchcoassets.com/accounts/1/{number}-./2027-01-03-slides-{sha(PDF)[:8]}.pdf"
+    fake.files[url] = data
+    return url
+
+
+def test_slides_already_in_the_library_are_linked_without_another_upload(state, fake, run, folder):
+    existing = library(fake, PDF)
+    library(fake, b"%PDF-same name, other bytes", number=10)          # newer, so looked at first
+    approve(state, proposal(fake), folder)
+    [result] = run()
+    assert result["problems"] == [] and fake.uploads == 0
+    assert fake.pages["sunday"] == fake.pages["sermons"] == existing
+
+
+@pytest.mark.parametrize("selects", [True, False])
+def test_another_file_with_the_same_name_is_never_linked(state, fake, run, folder, selects):
+    fake.upload_selects = selects
+    other = library(fake, b"%PDF-same name, other bytes")
+    approve(state, proposal(fake), folder)
+    [result] = run()
+    assert result["problems"] == [] and fake.uploads == 1
+    assert fake.pages["sunday"] != other and fake.files[fake.pages["sunday"]] == PDF
+
+
+def slides_only(fake, code):
+    item = proposal(fake, code=code)
+    item["changes"] = [c for c in item["changes"] if c["field"].startswith("slides")]
+    return item
+
+
+def test_a_retry_after_a_failed_save_does_not_upload_again(state, fake, run, folder):
+    fake.upload_selects, fake.broken = False, {"save-ignored"}
+    approve(state, slides_only(fake, "P-AAAA"))
+    [result] = run()
+    assert result["applied"] == [] and fake.uploads == 1
+    fake.broken = set()
+    approve(state, slides_only(fake, "P-BBBB"))
+    [result] = run()
+    assert result["problems"] == [] and fake.uploads == 1
+    assert fake.files[fake.pages["sunday"]] == PDF and fake.pages["sunday"] == fake.pages["sermons"]
+
+
+def test_two_names_for_one_page_save_it_once(state, fake, run, folder):
+    class OnePage(dict):                       # as in the test-page run: sunday and sermons are one page
+        def __setitem__(self, key, value):
+            for name in ("sunday", "sermons"):
+                super().__setitem__(name, value)
+
+    fake.pages = OnePage(fake.pages)
+    approve(state, proposal(fake, questions=()), folder)
+    [result] = run()
+    assert result["problems"] == [] and fake.saves == ["sunday"]
+    assert [c["field"] for c in result["applied"]] == ["slides_sunday", "slides_sermons"]
