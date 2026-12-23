@@ -144,3 +144,43 @@ def test_one_unreadable_message_does_not_block_the_rest(tmp_path):
     messages = {"a1": {"payload": {"headers": "not a list"}}, "b2": raw(subject="Invoice")}
     text = inbox_job.run(client(messages), tmp_path, NOW)
     assert "Bill or invoice: 1" in text and "1 (find it in info@)" in text
+
+
+def _limited_client(refusals):
+    """A client whose first `refusals` data requests get Gmail's 403 rate-limit answer."""
+    import httpx
+    from servers.gmail import client as gc
+    seen, waits = [], []
+
+    def handle(request):
+        if request.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "a", "scope": next(iter(gc.ALLOWED_SCOPES))})
+        seen.append(1)
+        if len(seen) <= refusals:
+            return httpx.Response(403, json={"error": {"errors": [{"reason": "rateLimitExceeded"}]}})
+        return httpx.Response(200, json={"id": "abc"})
+
+    return gc.GmailClient("r", "i", "s", transport=httpx.MockTransport(handle), sleep=waits.append), waits
+
+
+def test_rate_limit_403_waits_and_tries_again():
+    client, waits = _limited_client(2)
+    assert client.message("abc") == {"id": "abc"}
+    assert waits == [15.0, 30.0]
+
+
+def test_rate_limit_that_never_lifts_says_so():
+    import pytest
+    from servers.gmail.client import GmailError
+    client, waits = _limited_client(99)
+    with pytest.raises(GmailError, match="too fast"):
+        client.message("abc")
+    assert waits == [15.0, 30.0, 60.0]
+
+
+def test_many_reads_are_spaced_out():
+    from servers.gmail import client as gc
+    client, waits = _limited_client(0)
+    for _ in range(gc.BURST_READS + 3):
+        client.message("abc")
+    assert waits == [gc.SECONDS_PER_READ] * 3
