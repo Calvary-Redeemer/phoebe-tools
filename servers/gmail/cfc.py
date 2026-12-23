@@ -11,7 +11,7 @@ import os
 import re
 import sys
 from datetime import datetime
-from email.utils import parseaddr
+from email.utils import getaddresses
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -26,11 +26,7 @@ EXCERPT = 1500
 _SENDER = re.compile(r"^[A-Za-z0-9._+-]*@?[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
-GROUP = ("info@redeemercolorado.com", "info@redeemer.faith")
-
-
-def _matches(value: str, wanted: str) -> bool:
-    address = parseaddr(value)[1].lower()
+def _matches(address: str, wanted: str) -> bool:
     local, _, domain = wanted.lower().rpartition("@")
     if local:
         return address == wanted.lower()
@@ -38,35 +34,46 @@ def _matches(value: str, wanted: str) -> bool:
     return found == domain or found.endswith("." + domain)
 
 
-def genuine(raw: dict, sender: str) -> bool:
-    """Is this really from the configured sender? Not spam or trash, and Google says the
-    sender's domain was verified (DMARC). Anything unsure is refused: the draft keeps a blank.
+def dmarc_passed(header: str, domain: str) -> bool:
+    """Does Google's Authentication-Results header say DMARC passed for this From domain?
+    Quoted text and comments are removed first, since a sender can influence what is in them."""
+    text = re.sub(r'"(?:\\.|[^"\\])*"', " ", header.lower())
+    removed = 1
+    while removed:
+        text, removed = re.subn(r"\([^()]*\)", " ", text)
+    if any(c in text for c in '()"'):
+        return False
+    server, *results = text.split(";")
+    verdicts = [r.split() for r in results if r.strip().startswith("dmarc=")]
+    return (server.strip() == "mx.google.com" and len(verdicts) == 1
+            and verdicts[0][0] == "dmarc=pass" and f"header.from={domain}" in verdicts[0][1:])
 
-    Only the first copy of each header counts, which is the one added last, by the receiving
-    side; a sender can't put theirs above it. Reply-To is never trusted."""
+
+def genuine(raw: dict, sender: str) -> bool:
+    """Is this really from the configured sender? Not spam or trash, one From address that
+    matches, and Google verified that domain (DMARC). Anything unsure is refused and the draft
+    keeps a blank. That includes mail the info@ group rewrote to its own address: the headers
+    naming the original sender can be written by anyone, so they are never read."""
     if {"SPAM", "TRASH"} & set(raw.get("labelIds") or []):
         return False
-    first: dict[str, str] = {}
-    for header in (raw.get("payload") or {}).get("headers") or []:
-        first.setdefault(header.get("name", "").lower(), header.get("value", ""))
-    shown, checked = first.get("from", ""), first.get("authentication-results", "")
-    if not _matches(shown, sender):
-        # The info@ group rewrites some senders to its own address and keeps the real one.
-        if parseaddr(shown)[1].lower() not in GROUP:
-            return False
-        shown = first.get("x-original-from", "")
-        checked = first.get("x-original-authentication-results", "")
-        if not _matches(shown, sender):
-            return False
-    checked = checked.strip().lower()
-    return checked.startswith("mx.google.com;") and bool(re.search(r"\bdmarc=pass\b", checked))
+    headers = (raw.get("payload") or {}).get("headers") or []
+    values = {name: [h.get("value", "") for h in headers if h.get("name", "").lower() == name]
+              for name in ("from", "authentication-results")}
+    if len(values["from"]) != 1 or not values["authentication-results"]:
+        return False
+    addresses = getaddresses(values["from"])
+    if len(addresses) != 1:
+        return False
+    address = addresses[0][1].lower()
+    # The first copy is the one added last, by the receiving side.
+    return _matches(address, sender) and dmarc_passed(values["authentication-results"][0],
+                                                      address.rpartition("@")[2])
 
 
 def latest(client: GmailClient, sender: str) -> dict | None:
     if not _SENDER.match(sender):
         raise ValueError("life_in_body.cfc_from should be an email address or a domain")
-    senders = " ".join(f"from:{a}" for a in (sender, *GROUP))
-    ids = client.list_ids(f"{{{senders}}} -in:spam -in:trash newer_than:40d")
+    ids = client.list_ids(f"from:{sender} -in:spam -in:trash newer_than:40d")
     raw = next((m for m in map(client.message, ids[:50]) if genuine(m, sender)), None)
     if raw is None:
         return None

@@ -102,19 +102,30 @@ def message(labels=(), **headers):
         {"name": k.replace("_", "-"), "value": v} for k, v in headers.items()]}}
 
 
-PASS = "mx.google.com; dkim=pass; dmarc=pass header.from=cfc.example"
+PASS = "mx.google.com; dkim=pass; dmarc=pass (p=NONE) header.from=cfc.example"
+FAIL = "mx.google.com; dmarc=fail header.from=cfc.example"
 
 
 @pytest.mark.parametrize("raw,ok", [
     (message(From="CFC <news@cfc.example>", Authentication_Results=PASS), True),
-    (message(From="news@cfc.example", Authentication_Results="mx.google.com; dmarc=fail"), False),
+    (message(From="news@cfc.example", Authentication_Results=FAIL), False),
     (message(From="news@cfc.example"), False),
     (message(["SPAM"], From="news@cfc.example", Authentication_Results=PASS), False),
     (message(From="x@evil.example", Reply_To="news@cfc.example", Authentication_Results=PASS), False),
-    (message(From="x@evil.example", X_Original_From="news@cfc.example", Authentication_Results=PASS), False),
     (message(From="news@notcfc.example", Authentication_Results=PASS), False),
-    (message(From="'CFC' via Admin <info@redeemercolorado.com>", X_Original_From="news@cfc.example",
-             X_Original_Authentication_Results=PASS), True),
+    (message(From="news@cfc.example, x@evil.example", Authentication_Results=PASS), False),
+    # the pass belongs to someone else's domain
+    (message(From="news@cfc.example",
+             Authentication_Results="mx.google.com; dmarc=pass header.from=evil.example"), False),
+    # "dmarc=pass" hidden in a comment or quoted text
+    (message(From="news@cfc.example", Authentication_Results=
+             "mx.google.com; spf=pass (x; dmarc=pass header.from=cfc.example); dmarc=fail header.from=cfc.example"), False),
+    (message(From="news@cfc.example", Authentication_Results=
+             'mx.google.com; spf=pass smtp.mailfrom="a; dmarc=pass header.from=cfc.example"@evil.example'), False),
+    # a forged group From with forged original headers
+    (message(From="info@redeemercolorado.com", X_Original_From="news@cfc.example",
+             X_Original_Authentication_Results=PASS,
+             Authentication_Results="mx.google.com; dmarc=fail header.from=redeemercolorado.com"), False),
 ])
 def test_only_a_verified_cfc_email_is_used(raw, ok):
     assert cfc.genuine(raw, "cfc.example") is ok
