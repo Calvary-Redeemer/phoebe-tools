@@ -246,6 +246,15 @@ def test_song_titles_need_quotes_straight_or_curly():
                                           "Song title isn't in quotes: \"Unfinished"]
 
 
+def test_a_quoted_song_title_may_be_followed_by_a_note_in_brackets():
+    # the Dec 27, 2026 plan: the hymn is in quotes and its tune is credited after it
+    fine = ('"A Christmas Hymn" (To The Tune Of "Come Thou Fount")', "“O Come” (Verses 1-3)",
+            '"Who Is He In Yonder Stall (Wondrous Story)"')
+    assert check(plan(songs=fine)) == []
+    wrong = ('A Christmas Hymn (To The Tune Of "Come Thou Fount")', '"Joy" To The World', '"" (Reprise)', '"Joy" (Reprise')
+    assert [f.message for f in check(plan(songs=wrong))] == [f"Song title isn't in quotes: {t}" for t in wrong]
+
+
 def test_required_positions_empty_or_declined_but_never_who_has_replied():
     team = [("Sam Roe", "Service Leader", "unconfirmed"), ("Lee Poe", "Music Leader", "declined"),
             ("Matt Example", "Preacher", "confirmed")]

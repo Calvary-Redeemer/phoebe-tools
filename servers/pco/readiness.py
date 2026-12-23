@@ -34,6 +34,7 @@ NOT_A_FIX_LINE = frozenset({
     "position_unfilled", "position_declined", "no_preacher_yet", "sheet_preacher_unmatched", "no_plan_yet",
 })
 _QUOTE_OPEN, _QUOTE_CLOSE = "\"“", "\"”"
+_NOTE_AFTER = re.compile(r"^\s*\(.+\)$")      # what may follow a quoted song title
 
 
 @dataclass(frozen=True)
@@ -76,8 +77,15 @@ def _same_passage(a: str | None, b: str | None) -> bool:
 
 
 def _is_quoted(title: str) -> bool:
+    """In quotes: the whole title, or the title followed by a note in brackets, which is how a
+    borrowed tune is credited: "A Christmas Hymn" (To The Tune Of "Come Thou Fount")."""
     title = title.strip()
-    return len(title) >= 2 and title[0] in _QUOTE_OPEN and title[-1] in _QUOTE_CLOSE
+    if len(title) < 2 or title[0] not in _QUOTE_OPEN:
+        return False
+    if title[-1] in _QUOTE_CLOSE:
+        return True
+    closing = min((i for i in (title.find(q, 1) for q in _QUOTE_CLOSE) if i > 0), default=-1)
+    return closing > 1 and bool(_NOTE_AFTER.match(title[closing + 1:]))
 
 
 def _short(d: date) -> str:
