@@ -254,6 +254,15 @@ def waiting(now: datetime) -> list[dict]:
     return _load(OPEN)
 
 
+def withdraw(kind: str, keep: list[dict], now: datetime) -> list[str]:
+    """Close waiting proposals of one kind whose changes are no longer `keep`, so a ✅ on the
+    old post does nothing. Returns the codes closed."""
+    stale = [p for p in waiting(now) if p.get("kind") == kind and p.get("changes") != keep]
+    for proposal in stale:
+        _move(proposal, OPEN, CLOSED, closed={"why": "withdrawn", "at": now.isoformat(timespec="seconds")})
+    return [p["code"] for p in stale]
+
+
 def anything_pending() -> bool:
     """Is there any proposal waiting or approved? Cheap: the every-5-minutes run asks this first."""
     try:

@@ -20,10 +20,12 @@ Phoebe posts what she found; a ✅ on that post publishes it.
    `compose.yaml`'s service, then `docker compose build phoebe-website && docker compose up -d phoebe-website`.
 4. Check, changing nothing:
    `docker exec phoebe-website python -m servers.churchco.worker --check`
-5. Test-page run (below). Then add `website_sermon: true` under `approvals.kinds` in
-   `conventions.yaml`, install `phoebe-website.sh`, and create the job.
+5. Test-page run (below). It publishes, so it needs `website_sermon: true` under
+   `approvals.kinds` in `conventions.yaml`. Then install `phoebe-website.sh` and create the job.
 
-Off switch: `website_sermon: false`, or `docker compose stop phoebe-website`.
+Off switch: `website_sermon: false`, or `docker compose stop phoebe-website`. The container
+reads the setting before every publish; if `conventions.yaml` is saved as a new file, it
+restarts itself to see it (confirm that on the NAS with `docker ps` after an edit).
 
 ## Still to prove on the real editor (the test page)
 - Nothing autosaves before Save is pressed, and Save publishes at once on a published page.

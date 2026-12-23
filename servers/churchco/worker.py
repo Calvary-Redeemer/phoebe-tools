@@ -7,8 +7,12 @@ Every minute it publishes anything a person approved. Every ten minutes, Thursda
 9:00, it reads the Drive folder and the public pages and writes the manifest. Wednesdays it
 runs the check. It posts nothing itself: servers/website/intake.py does.
 
-Environment: PHOEBE_STATE_DIR, WEBSITE_SECRETS_DIR (churchco.env, drive-sa.json,
-session.json), optionally WEBSITE_FOLDER_ID and WEBSITE_PAGES_FILE.
+Nothing is published unless approvals.kinds.website_sermon is on in conventions.yaml, or
+unless the Drive folder still holds what was approved.
+
+Environment: PHOEBE_STATE_DIR, APPROVALS_CONFIG_FILE (conventions.yaml, read only; without
+it nothing is published), WEBSITE_SECRETS_DIR (churchco.env, drive-sa.json, session.json),
+optionally WEBSITE_FOLDER_ID and WEBSITE_PAGES_FILE.
 """
 from __future__ import annotations
 
@@ -26,7 +30,7 @@ import yaml
 
 from servers.churchco import drive as drive_module
 from servers.churchco.site import LayoutChanged, Site
-from shared import website
+from shared import approvals, website
 from shared.secrets import load_env_file
 
 PAGES_FILE = Path(__file__).with_name("pages.yaml")
@@ -127,6 +131,52 @@ def _refusal(proposal: dict, now: datetime) -> str | None:
     return None
 
 
+def switch_on() -> bool:
+    """The off switch, read fresh each time. Anything unreadable or out of date means off."""
+    path = os.environ.get("APPROVALS_CONFIG_FILE")
+    try:
+        if not path or switch_replaced():
+            return False
+        return approvals.load_config(path).allows(website.KIND)
+    except (OSError, approvals.ApprovalError):
+        return False
+
+
+def switch_replaced() -> bool:
+    """Was conventions.yaml saved as a new file since the container mounted it? The mount then
+    still shows the old one, which has no name left (no links)."""
+    path = os.environ.get("APPROVALS_CONFIG_FILE")
+    return bool(path) and os.path.exists(path) and os.stat(path).st_nlink == 0
+
+
+def _folder_changed(drive, changes: dict) -> str | None:
+    """Why the folder no longer holds what was approved, or None. People approve what the post
+    showed and what its Drive link opens; this stops anything else going out."""
+    slides = [c for f, c in changes.items() if f.startswith("slides")]
+    if not slides and "questions" not in changes:
+        return None
+    sunday = date.fromisoformat(next(iter(changes.values()))["sunday"])
+    picked, _ = website.match_files(drive.files(), sunday)
+    if slides:
+        record = picked["slides"]
+        digest = hashlib.sha256(drive.download(record)).hexdigest() if record else None
+        if not record or any(c.get("file_id") != record["id"] or not c["new"].startswith(f"sha256:{digest} ")
+                             for c in slides):
+            return "the slides file in the folder changed or was removed after the post."
+    if "questions" in changes:
+        record = picked["questions"]
+        try:
+            items = website.parse_questions(drive_module.question_lines(record, drive.download(record))) \
+                if record else None
+        except drive_module.DriveError:
+            raise
+        except Exception:
+            items = None
+        if items != json.loads(changes["questions"]["new"]):
+            return "the questions file in the folder changed or was removed after the post."
+    return None
+
+
 def _slides_file(new: str) -> Path:
     match = re.match(r"^sha256:([0-9a-f]{64}) ", new)
     if match:
@@ -136,7 +186,7 @@ def _slides_file(new: str) -> Path:
     raise LayoutChanged("The approved slides file isn't the one I downloaded. Nothing was uploaded for it.")
 
 
-def publish(proposal: dict, open_site, now: datetime) -> dict:
+def publish(proposal: dict, open_site, now: datetime, make_drive) -> dict:
     """Make one approved change. Check every page first; save page by page; read the public site back."""
     code = proposal["code"]
     out = box("outbox") / f"{code}.json"
@@ -150,8 +200,14 @@ def publish(proposal: dict, open_site, now: datetime) -> dict:
     changes = {c["field"]: c for c in proposal["changes"]}
     slides = {k: changes[f"slides_{k}"] for k in ("sunday", "sermons") if f"slides_{k}" in changes}
     wants_text = "heading" in changes or "questions" in changes
-    step = "checking the pages"
+    step = "checking the folder"
     try:
+        moved = _folder_changed(make_drive(), changes)
+        if moved:
+            result.update(status="finished", problems=[f"I didn't publish it: {moved}"])
+            website.write_file(out, result)
+            return result
+        step = "checking the pages"
         with open_site(True) as site:
             pdf = _slides_file(next(iter(slides.values()))["new"]) if slides else None
             text = None
@@ -205,7 +261,7 @@ def publish(proposal: dict, open_site, now: datetime) -> dict:
                     result["problems"].append(f"Saved, but the public {key} page doesn't serve the new slides yet.")
                 else:
                     website.write_file(box("published.json"), {**_published(), change["new"][7:71]: link})
-    except LayoutChanged as exc:
+    except (LayoutChanged, drive_module.DriveError) as exc:
         result["problems"].append(f"I stopped while {step}: {exc}")
     except Exception as exc:
         result["problems"].append(f"I stopped while {step} ({type(exc).__name__}). Check the pages.")
@@ -214,7 +270,7 @@ def publish(proposal: dict, open_site, now: datetime) -> dict:
     return result
 
 
-def publish_approved(open_site, now: datetime) -> list[dict]:
+def publish_approved(open_site, now: datetime, make_drive) -> list[dict]:
     """Publish each approved website change that has no result yet."""
     done = []
     folder = website.state_dir() / "approvals" / "approved"
@@ -228,7 +284,8 @@ def publish_approved(open_site, now: datetime) -> list[dict]:
                 earlier.update(status="finished", problems=["I was interrupted partway. Check the pages."])
                 website.write_file(box("outbox") / path.name, earlier)
             continue
-        done.append(publish(proposal, open_site, now))
+        if switch_on():
+            done.append(publish(proposal, open_site, now, make_drive))
     return done
 
 
@@ -253,7 +310,7 @@ def fetch_window(now: datetime) -> bool:
 
 
 def tick(now: datetime, memory: dict, open_site, make_drive) -> None:
-    if publish_approved(open_site, now):
+    if publish_approved(open_site, now, make_drive):
         memory.pop("fetched", None)          # the site changed: read it again before anything is proposed
     local = now.astimezone(website.ZONE)
     if fetch_window(now) and now - memory.get("fetched", now - timedelta(days=1)) >= timedelta(minutes=10):
@@ -279,6 +336,8 @@ def main(argv: list[str]) -> int:
         return 1 if problems else 0
     memory: dict = {}
     while True:
+        if switch_replaced():
+            return 0                         # Docker restarts the container, which mounts the new file
         try:
             tick(datetime.now(timezone.utc), memory, browser_site, make_drive)
         except Exception as exc:             # keep running; the reminder post says when nothing was read
