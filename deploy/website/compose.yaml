@@ -1,0 +1,26 @@
+# Add this service under "services:" in /volume2/docker/hermes/docker-compose.yaml.
+# Before the first start, as the hermes user, make the folders it mounts, or Docker creates
+# them owned by root:
+#   data/phoebe-state/website   data/phoebe-state/approvals/approved   website-secrets
+services:
+  phoebe-website:
+    build: ./tools/deploy/website
+    image: phoebe-website
+    container_name: phoebe-website
+    user: "1002:100"
+    restart: unless-stopped
+    mem_limit: 1536m
+    shm_size: 512m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOME: /tmp
+      PYTHONPATH: /opt/tools
+      PHOEBE_STATE_DIR: /state
+      WEBSITE_SECRETS_DIR: /opt/website-secrets
+      # WEBSITE_FOLDER_ID: ""   # only if the folder can't be found by its name
+    volumes:
+      - /volume2/docker/hermes/tools:/opt/tools:ro
+      - /volume2/docker/hermes/website-secrets:/opt/website-secrets
+      - /volume2/docker/hermes/data/phoebe-state/website:/state/website
+      - /volume2/docker/hermes/data/phoebe-state/approvals/approved:/state/approvals/approved:ro

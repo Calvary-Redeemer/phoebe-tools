@@ -58,6 +58,7 @@ _CODE = re.compile(r"^P-[A-HJ-NP-Z2-9]{4}$")
 _SLACK_ID = re.compile(r"^[UWB][A-Z0-9]{6,}$")
 # A check's post lands this soon after the time the check recorded (the early side is clock drift).
 _POST_EARLY, _POST_LATE = timedelta(minutes=2), timedelta(minutes=15)
+KINDS["website_sermon"] = "churchco"     # Job H: servers/churchco, run in its own container
 
 
 class ApprovalError(RuntimeError):

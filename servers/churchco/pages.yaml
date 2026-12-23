@@ -1,0 +1,9 @@
+# Where the website job looks. Read from the ChurchCo editor and the public site on
+# Dec 23, 2026. No passwords or member data belong here (public repo).
+editor: "https://app.thechurchco.com"
+public: "https://www.redeemer.faith"
+slides_button: "Sermon Slides"
+pages:
+  sunday:    {id: "a171cc76-35cd-46a0-98a9-7d7ad24882c8", path: "/sunday/"}
+  sermons:   {id: "5f386a4d-1739-4ce9-a713-723df350f0dd", path: "/sermons/"}
+  questions: {id: "89ce9dcc-56f6-432b-aedc-557275432508", path: "/sermon-application-questions/"}

@@ -1,0 +1,290 @@
+"""The phoebe-website container's loop (Job H).
+
+    python -m servers.churchco.worker           run
+    python -m servers.churchco.worker --check   open all three editors, change nothing, report
+
+Every minute it publishes anything a person approved. Every ten minutes, Thursday to Sunday
+9:00, it reads the Drive folder and the public pages and writes the manifest. Wednesdays it
+runs the check. It posts nothing itself: servers/website/intake.py does.
+
+Environment: PHOEBE_STATE_DIR, WEBSITE_SECRETS_DIR (churchco.env, drive-sa.json,
+session.json), optionally WEBSITE_FOLDER_ID and WEBSITE_PAGES_FILE.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
+
+from servers.churchco import drive as drive_module
+from servers.churchco.site import LayoutChanged, Site
+from shared import website
+from shared.secrets import load_env_file
+
+PAGES_FILE = Path(__file__).with_name("pages.yaml")
+
+
+def settings() -> dict:
+    return yaml.safe_load(Path(os.environ.get("WEBSITE_PAGES_FILE") or PAGES_FILE).read_text())
+
+
+def secrets_dir() -> Path:
+    return Path(os.environ.get("WEBSITE_SECRETS_DIR", "/opt/website-secrets"))
+
+
+def box(name: str) -> Path:
+    return website.state_dir() / "website" / name
+
+
+@contextmanager
+def browser_site(signed_in: bool):
+    """A fresh browser. Only the editor's browser loads or keeps the signed-in session."""
+    from playwright.sync_api import sync_playwright
+    session = secrets_dir() / "session.json"
+    creds = load_env_file(secrets_dir() / "churchco.env") if signed_in else {}
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            context = browser.new_context(
+                viewport={"width": 1400, "height": 1000},
+                storage_state=str(session) if signed_in and session.exists() else None)
+            yield Site(context.new_page(), settings(), creds.get("CHURCHCO_EMAIL", ""),
+                       creds.get("CHURCHCO_PASSWORD", ""))
+            if signed_in:
+                context.storage_state(path=str(session))
+                session.chmod(0o600)
+        finally:
+            browser.close()
+
+
+# ---- the folder ----
+
+def _published() -> dict[str, str]:
+    """{hash: address} for slides this worker has put on the site."""
+    return website.read_file(box("published.json")) or {}
+
+
+def fetch(drive, site: Site, now: datetime) -> dict:
+    """Download this Sunday's files and write the manifest."""
+    sunday = website.coming_sunday(now)
+    picked, problems = website.match_files(drive.files(), sunday)
+    manifest = {"checked_at": now.isoformat(timespec="seconds"), "sunday": sunday.isoformat(),
+                "slides": None, "questions": None, "problems": problems, "published": _published()}
+    record = picked["slides"]
+    if record:
+        data = drive.download(record)
+        if not data.startswith(b"%PDF") or len(data) > website.MAX_SLIDES_BYTES:
+            problems.append(f"{record['name']} isn't a PDF of 25 MB or less.")
+        else:
+            digest = hashlib.sha256(data).hexdigest()
+            target = box("inbox") / sunday.isoformat() / f"{sunday.isoformat()}-slides-{digest[:8]}.pdf"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            manifest["slides"] = {"id": record["id"], "name": record["name"], "sha256": digest,
+                                  "file": str(target.relative_to(box("inbox"))),
+                                  "pages": drive_module.pdf_pages(data), "matched_by": record["matched_by"]}
+    record = picked["questions"]
+    if record:
+        try:
+            items = website.parse_questions(drive_module.question_lines(record, drive.download(record)))
+        except drive_module.DriveError:
+            raise
+        except Exception as exc:
+            problems.append(f"I couldn't read the questions in {record['name']}: {exc}.")
+        else:
+            manifest["questions"] = {"id": record["id"], "name": record["name"], "items": items,
+                                     "matched_by": record["matched_by"]}
+    manifest["current"] = site.current()
+    website.write_file(box("inbox") / "manifest.json", manifest)
+    return manifest
+
+
+# ---- publishing ----
+
+def _refusal(proposal: dict, now: datetime) -> str | None:
+    """Why an approved file must not be published, or None."""
+    changes = proposal.get("changes") or []
+    fields = [c.get("field") for c in changes]
+    if proposal.get("kind") != website.KIND or not changes or len(set(fields)) != len(fields) \
+            or not set(fields) <= {"slides_sunday", "slides_sermons", "heading", "questions"} \
+            or not (proposal.get("approved") or {}).get("by"):
+        return "the approved file isn't a website change."
+    try:
+        if datetime.fromisoformat(proposal["expires"]) <= now:
+            return "the approval is too old."
+        if date.fromisoformat(changes[0]["sunday"]) < now.astimezone(website.ZONE).date():
+            return "that Sunday has passed."
+    except (KeyError, ValueError, TypeError):
+        return "the approved file has no usable date."
+    return None
+
+
+def _slides_file(new: str) -> Path:
+    match = re.match(r"^sha256:([0-9a-f]{64}) ", new)
+    if match:
+        for path in box("inbox").glob(f"*/*-{match.group(1)[:8]}.pdf"):
+            if hashlib.sha256(path.read_bytes()).hexdigest() == match.group(1):
+                return path
+    raise LayoutChanged("The approved slides file isn't the one I downloaded. Nothing was uploaded for it.")
+
+
+def publish(proposal: dict, open_site, now: datetime) -> dict:
+    """Make one approved change. Check every page first; save page by page; read the public site back."""
+    code = proposal["code"]
+    out = box("outbox") / f"{code}.json"
+    result = {"code": code, "status": "started", "applied": [], "problems": []}
+    refused = _refusal(proposal, now)
+    if refused:
+        result.update(status="finished", problems=[f"I didn't publish it: {refused}"])
+        website.write_file(out, result)
+        return result
+    website.write_file(out, result)            # from here a crash is reported, never repeated
+    changes = {c["field"]: c for c in proposal["changes"]}
+    slides = {k: changes[f"slides_{k}"] for k in ("sunday", "sermons") if f"slides_{k}" in changes}
+    wants_text = "heading" in changes or "questions" in changes
+    step = "checking the pages"
+    try:
+        with open_site(True) as site:
+            pdf = _slides_file(next(iter(slides.values()))["new"]) if slides else None
+            text = None
+            # 1. Every page is read before any page is touched.
+            if wants_text:
+                site.open_editor("questions")
+                heading, items = site.editor_questions()
+                if "heading" in changes and website.flat(changes["heading"]["old"]) != heading:
+                    raise LayoutChanged("The questions heading changed since the post. I left everything alone.")
+                if "questions" in changes and [website.flat(q) for q in json.loads(changes["questions"]["old"])] != items:
+                    raise LayoutChanged("The questions changed since the post. I left everything alone.")
+                text = (changes["heading"]["new"] if "heading" in changes else heading,
+                        json.loads(changes["questions"]["new"]) if "questions" in changes else items)
+            for key, change in slides.items():
+                site.open_editor(key)
+                if site.editor_slides() != change["old"]:
+                    raise LayoutChanged(f"The slides link on {key} changed since the post. I left everything alone.")
+            # 2. Questions, then each slides link. One save per page.
+            if text:
+                step = "saving the questions"
+                site.open_editor("questions")
+                site.set_questions(*text)
+                site.save()
+                site.open_editor("questions")
+                if site.editor_questions() != (website.flat(text[0]), [website.flat(q) for q in text[1]]):
+                    raise LayoutChanged("The questions page didn't keep the new text after saving.")
+                result["applied"] += [changes[f] for f in ("heading", "questions") if f in changes]
+                website.write_file(out, result)
+            url = None
+            for key, change in slides.items():
+                step = f"saving the slides link on {key}"
+                site.open_editor(key)
+                if url is None:
+                    url = site.upload_and_link(pdf)
+                else:
+                    site.set_slides(url)
+                site.save()
+                site.open_editor(key)
+                if site.editor_slides() != url:
+                    raise LayoutChanged(f"The {key} page didn't keep the new link after saving.")
+                result["applied"].append(change)
+                website.write_file(out, result)
+        # 3. The public site, without signing in.
+        step = "checking the public site"
+        with open_site(False) as public:
+            if text and public.public_questions() != (website.flat(text[0]), [website.flat(q) for q in text[1]]):
+                result["problems"].append("Saved, but the public questions page doesn't show the new text yet.")
+            for key, change in slides.items():
+                link = public.public_slides(key)
+                if f"sha256:{public.file_hash(link)} " != change["new"][:72]:
+                    result["problems"].append(f"Saved, but the public {key} page doesn't serve the new slides yet.")
+                else:
+                    website.write_file(box("published.json"), {**_published(), change["new"][7:71]: link})
+    except LayoutChanged as exc:
+        result["problems"].append(f"I stopped while {step}: {exc}")
+    except Exception as exc:
+        result["problems"].append(f"I stopped while {step} ({type(exc).__name__}). Check the pages.")
+    result["status"] = "finished"
+    website.write_file(out, result)
+    return result
+
+
+def publish_approved(open_site, now: datetime) -> list[dict]:
+    """Publish each approved website change that has no result yet."""
+    done = []
+    folder = website.state_dir() / "approvals" / "approved"
+    for path in sorted(folder.glob("P-*.json")) if folder.is_dir() else []:
+        proposal = website.read_file(path)
+        if not proposal or proposal.get("system") != website.SYSTEM or proposal.get("code") != path.stem:
+            continue
+        earlier = website.read_file(box("outbox") / path.name)
+        if earlier:
+            if earlier.get("status") == "started":
+                earlier.update(status="finished", problems=["I was interrupted partway. Check the pages."])
+                website.write_file(box("outbox") / path.name, earlier)
+            continue
+        done.append(publish(proposal, open_site, now))
+    return done
+
+
+def check(open_site) -> list[str]:
+    """Open all three editors and read them. Changes nothing."""
+    problems = []
+    with open_site(True) as site:
+        for key in ("questions", "sunday", "sermons"):
+            try:
+                site.open_editor(key)
+                site.editor_questions() if key == "questions" else site.editor_slides()
+            except LayoutChanged as exc:
+                problems.append(f"{key}: {exc}")
+    return problems
+
+
+# ---- the loop ----
+
+def fetch_window(now: datetime) -> bool:
+    local = now.astimezone(website.ZONE)
+    return local.weekday() in (3, 4, 5) or (local.weekday() == 6 and local.hour < 9)
+
+
+def tick(now: datetime, memory: dict, open_site, make_drive) -> None:
+    if publish_approved(open_site, now):
+        memory.pop("fetched", None)          # the site changed: read it again before anything is proposed
+    local = now.astimezone(website.ZONE)
+    if fetch_window(now) and now - memory.get("fetched", now - timedelta(days=1)) >= timedelta(minutes=10):
+        memory["fetched"] = now
+        with open_site(False) as site:
+            fetch(make_drive(), site, now)
+    if local.weekday() == 2 and local.hour >= 10 and memory.get("checked") != local.date():
+        memory["checked"] = local.date()
+        problems = check(open_site)
+        if problems:
+            website.write_file(box("outbox") / "canary.json",
+                               {"code": "canary", "status": "finished", "applied": [], "problems": problems})
+
+
+def make_drive():
+    return drive_module.Drive(secrets_dir() / "drive-sa.json", os.environ.get("WEBSITE_FOLDER_ID", ""))
+
+
+def main(argv: list[str]) -> int:
+    if "--check" in argv:
+        problems = check(browser_site)
+        print("\n".join(problems) or "All three editors read as expected. Nothing was changed.")
+        return 1 if problems else 0
+    memory: dict = {}
+    while True:
+        try:
+            tick(datetime.now(timezone.utc), memory, browser_site, make_drive)
+        except Exception as exc:             # keep running; the reminder post says when nothing was read
+            print(f"{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
