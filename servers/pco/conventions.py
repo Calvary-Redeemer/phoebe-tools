@@ -29,6 +29,20 @@ class ConventionsError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class PeopleRules:
+    """What the weekly People data check (Job G) looks for. The `people:` block of
+    conventions.yaml; every setting has the church's value as its default."""
+    member_values: tuple[str, ...] = ("Member",)
+    former_member_values: tuple[str, ...] = ("Former Member",)
+    join_date_field: str = "Date Joined"
+    end_date_field: str = "Date Ended"
+    field_tab: str = "Membership Attributes"      # only used when two fields share a name
+    new_profile_days: int = 7
+    per_line: int = 8                             # more than this reads "and 6 more"
+    show_names: bool = False                      # false: numbered links, so no name reaches Slack
+
+
+@dataclass(frozen=True)
 class Conventions:
     service_type_name: str
     time_zone: str
@@ -48,6 +62,7 @@ class Conventions:
     listing_event_type: str = "Sunday Service"
     listing_title: re.Pattern = re.compile(LISTING_TITLE_DEFAULT)
     fix_listings: bool = False
+    people: PeopleRules = PeopleRules()
 
     @property
     def zone(self) -> ZoneInfo:
@@ -68,6 +83,33 @@ def _pattern(raw: dict, section: str, required: bool) -> re.Pattern | None:
         return re.compile(text)
     except re.error as exc:
         raise ConventionsError(f"{section}.title_pattern is not a valid pattern ({exc}).") from exc
+
+
+def _people_rules(raw) -> PeopleRules:
+    if raw is None:
+        return PeopleRules()
+    if not isinstance(raw, dict):
+        raise ConventionsError("people should be a mapping of settings.")
+    default = PeopleRules()
+    values = {}
+    for key, value in raw.items():
+        if key not in PeopleRules.__dataclass_fields__:
+            raise ConventionsError(f"people.{key} is not a setting this check knows.")
+        expected = getattr(default, key)
+        if isinstance(expected, tuple):
+            if not isinstance(value, list) or not value:
+                raise ConventionsError(f"people.{key} should be a list.")
+            value = tuple(str(v).strip() for v in value)
+        elif isinstance(expected, bool):
+            if not isinstance(value, bool):
+                raise ConventionsError(f"people.{key} should be true or false.")
+        elif isinstance(expected, int):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ConventionsError(f"people.{key} should be a whole number, 1 or more.")
+        else:
+            value = str(value).strip()
+        values[key] = value
+    return PeopleRules(**values)
 
 
 def parse_conventions(raw: dict | None) -> Conventions:
@@ -136,6 +178,7 @@ def parse_conventions(raw: dict | None) -> Conventions:
         listing_event_type=str(listing.get("event_type") or "Sunday Service"),
         listing_title=listing_title,
         fix_listings=bool(listing.get("fix_listings", False)),
+        people=_people_rules(raw.get("people")),
     )
 
 

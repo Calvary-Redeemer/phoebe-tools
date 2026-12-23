@@ -58,6 +58,19 @@ sermonaudio:
   event_type: "Sunday Service" # the SermonAudio category Sunday sermons are filed under
   title_pattern: '^(?P<passage>.+?)\s*\|\s*(?P<title>.+)$'   # "Genesis 4:17-5:32 | Seeds of Sin & Hope"
 
+# The weekly People data check (Job G, servers/pco/people.py). Optional; these are the values
+# it uses when the block is left out. It only reads People.
+people:
+  member_values: ["Member"]                 # membership values that mean "is a member"
+  former_member_values: ["Former Member"]   # values that mean "was a member"; checked on inactive profiles too
+  join_date_field: "Date Joined"            # the custom field holding the join date
+  end_date_field: "Date Ended"              # and the end date
+  field_tab: "Membership Attributes"        # only used if two custom fields share a name
+  new_profile_days: 7
+  per_line: 8                               # more than this reads "and 6 more"
+  show_names: false                         # false: numbered links only. true puts member names in Slack,
+                                            # where a reply in the post's thread hands them to the AI model
+
 # The ✅ gate (shared/approvals.py). A scheduled check that knows exactly how to fix something
 # saves the change and ends its post with "✅ this post and I'll …  (P-XXXX)". A script with no
 # AI in it checks Slack every few minutes and makes the change once a person has put a ✅ on
