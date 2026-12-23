@@ -19,6 +19,10 @@ TIMEOUT = 45_000
 HEADING = '[data-editor-block-type="heading"] [contenteditable="true"]'
 
 
+# Text is read with text_content: the theme capitalizes headings on screen, and inner_text
+# would return what is drawn rather than what was typed.
+
+
 class LayoutChanged(RuntimeError):
     """A page doesn't look the way this script knows it. Message is safe to show in Slack."""
 
@@ -55,7 +59,7 @@ class Site:
         heading = _one(self.page.locator("header h3"), "heading on the public questions page")
         items = self.page.locator("section.block-basic h3")
         _one(items.first, "question on the public questions page")
-        return website.flat(heading.inner_text()), [website.flat(t) for t in items.all_inner_texts()]
+        return website.flat(heading.text_content()), [website.flat(t) for t in items.all_text_contents()]
 
     def current(self) -> dict:
         """What the public site shows now. These are the "old" values of a proposal."""
@@ -131,20 +135,20 @@ class Site:
         _one(self.page.locator('[data-editor-block-layer="section"][data-editor-block-type="basic"]'),
              "questions block")
         hero.first.wait_for()
-        if hero.count() != 2 or website.flat(hero.nth(0).inner_text()) != website.PAGE_TITLE:
+        if hero.count() != 2 or website.flat(hero.nth(0).text_content()) != website.PAGE_TITLE:
             raise LayoutChanged("The top of the questions page isn't the title and one heading under it.")
-        items = [website.flat(t) for t in self._headings("basic").all_inner_texts()]
+        items = [website.flat(t) for t in self._headings("basic").all_text_contents()]
         if not items or not all(re.match(rf"{n}\s*[.)]", t) for n, t in enumerate(items, 1)):
             raise LayoutChanged("The questions block isn't a numbered list, one question to each line.")
-        return website.flat(hero.nth(1).inner_text()), items
+        return website.flat(hero.nth(1).text_content()), items
 
     # ---- changes (in the editor until save()) ----
 
     def _replace_text(self, locator, text: str) -> None:
         locator.click()
-        self.page.keyboard.press("ControlOrMeta+A")
+        locator.select_text()
         self.page.keyboard.insert_text(text)
-        if website.flat(locator.inner_text()) != website.flat(text):
+        if website.flat(locator.text_content()) != website.flat(text):
             raise LayoutChanged("A text box didn't take the new text.")
 
     def set_questions(self, heading: str, items: list[str]) -> None:
