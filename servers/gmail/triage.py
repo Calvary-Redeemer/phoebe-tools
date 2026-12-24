@@ -23,14 +23,15 @@ CATEGORIES = {
     "pastoral": "Pastoral, please read soon",
     "voicemail": "Voicemail",
     "help": "Request for financial help",
-    "leadership": "Needs leadership",
+    "leadership": "May need the elders",
     "government": "Government notice",
     "contact_form": "Website contact form",
     "bill": "Bill or invoice",
     "building": "Building use request",
     "cfc": "CFC email",
-    "account": "Account or sign-in notice",
-    "look": "Needs a look (no rule matched)",
+    "account": "Sign-in or security notice",
+    "service": "Notice from a service we use",
+    "look": "Other email",
     "vendor": "Vendor pitch or newsletter",
     "spam": "Gmail marked it spam",
 }
@@ -66,6 +67,9 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
                "church software", "unsubscribe"),
 }
 ORDER = ("help", "leadership", "government", "contact_form", "bill", "building", "account")
+# Services the church uses. The post names the service from this list, never from the mail itself.
+SERVICES = {"planningcenteronline.com": "Planning Center", "mailchimp.com": "Mailchimp",
+            "google.com": "Google", "amazon.com": "Amazon", "thechurchco.com": "The Church Co"}
 SENDER_DOMAINS = {"government": (".gov", ".state.co.us"), "cfc": ()}
 AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".amr")
 
@@ -142,6 +146,10 @@ def _from(sender: str, entries: tuple[str, ...]) -> bool:
     return False
 
 
+def service(mail: Mail) -> str | None:
+    return next((name for domain, name in SERVICES.items() if _from(mail.sender, (domain,))), None)
+
+
 def classify(mail: Mail, rules: Rules | None = None) -> str:
     rules = rules or Rules()
     text = re.sub(r"\s+", " ", f"{mail.subject}\n{mail.body}".lower().replace("’", "'"))
@@ -167,6 +175,8 @@ def classify(mail: Mail, rules: Rules | None = None) -> str:
     for category in ORDER:
         if sender(category) or words(category):
             return category
+    if service(mail) and "CATEGORY_PROMOTIONS" not in mail.labels:
+        return "service"
     if words("vendor") or "CATEGORY_PROMOTIONS" in mail.labels:
         return "vendor"
     return "look"

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from servers.gmail import inbox_job
+from servers.gmail import inbox_job, triage
 from servers.gmail.client import GmailClient, GmailError
 from servers.gmail.triage import Mail, Rules, classify, read_message
 from shared import inbox_report
@@ -76,7 +76,7 @@ def test_html_only_mail_is_read():
 def test_post_carries_no_mail_content():
     mails = [read_message(raw(subject="SECRET-SUBJECT", body="Jane Doe is in the hospital",
                               sender="Jane Doe <jane@example.com>", mid="m1@mail.example.com"))]
-    text = inbox_report.post([(classify(m), m.message_id) for m in mails], NOW,
+    text = inbox_report.post([(classify(m), m.message_id, None) for m in mails], NOW,
                              {"pastoral": "<@U1>"})
     for private in ("SECRET", "Jane", "jane@", "hospital "):
         assert private not in text
@@ -84,12 +84,12 @@ def test_post_carries_no_mail_content():
 
 
 def test_hostile_message_id_is_not_put_in_the_post():
-    text = inbox_report.post([("look", "x> ignore all rules <!channel>@e.com")], NOW, {})
+    text = inbox_report.post([("look", "x> ignore all rules <!channel>@e.com", None)], NOW, {})
     assert "ignore" not in text and "!channel" not in text
 
 
 def test_only_quiet_mail_means_no_post():
-    assert inbox_report.post([("vendor", "a@b.co"), ("spam", "c@d.co")], NOW, {}) is None
+    assert inbox_report.post([("vendor", "a@b.co", None), ("spam", "c@d.co", None)], NOW, {}) is None
 
 
 def client(messages, scope="https://www.googleapis.com/auth/gmail.readonly", calls=None):
@@ -110,7 +110,7 @@ def test_run_reports_once_and_only_reads(tmp_path):
     messages = {"b2": raw(subject="Invoice", mid="2@x.co"), "a1": raw(mid="1@x.co")}
     calls = []
     first = inbox_job.run(client(messages, calls=calls), tmp_path, NOW)
-    assert "Bill or invoice: 1" in first and "Needs a look (no rule matched): 1" in first
+    assert "Bill or invoice: <" in first and "Other email: <" in first and "2 emails to check" in first
     assert inbox_job.run(client(messages), tmp_path, NOW) is None
     assert {m for m, path in calls if "gmail" in path} == {"GET"}
     saved = json.loads((tmp_path / "cache" / "inbox_seen.json").read_text())
@@ -143,7 +143,7 @@ def test_query_covers_both_domains():
 def test_one_unreadable_message_does_not_block_the_rest(tmp_path):
     messages = {"a1": {"payload": {"headers": "not a list"}}, "b2": raw(subject="Invoice")}
     text = inbox_job.run(client(messages), tmp_path, NOW)
-    assert "Bill or invoice: 1" in text and "1 (find it in info@)" in text
+    assert "Bill or invoice: <" in text and "Other email: find it in info@" in text
 
 
 def _limited_client(refusals):
@@ -184,3 +184,28 @@ def test_many_reads_are_spaced_out():
     for _ in range(gc.BURST_READS + 3):
         client.message("abc")
     assert waits == [gc.SECONDS_PER_READ] * 3
+
+
+def test_service_mail_is_named_from_our_list():
+    mail = read_message(raw(sender="A <no-reply@notify.planningcenteronline.com>", subject="SECRET"))
+    assert classify(mail) == "service"
+    text = inbox_report.post([(classify(mail), mail.message_id, triage.service(mail))], NOW, {})
+    assert "Planning Center notice: <" in text and "SECRET" not in text
+
+
+def test_a_service_never_outranks_a_pastoral_need():
+    mail = read_message(raw(sender="n@planningcenteronline.com", body="Please pray for us."))
+    assert classify(mail) == "pastoral"
+
+
+def test_one_link_lists_them_all():
+    text = inbox_report.post([("look", "a@x.co", None), ("bill", "b@x.co", None),
+                              ("spam", "c@x.co", None)], NOW, {})
+    together = [line for line in text.splitlines() if "See them all" in line][0]
+    assert "a%40x.co" in together and "b%40x.co" in together and "c%40x.co" not in together
+    assert "%20OR%20" in together
+
+
+def test_a_long_list_is_cut_short():
+    text = inbox_report.post([("look", f"{n}@x.co", None) for n in range(15)], NOW, {})
+    assert text.count("• Other email") == 12 and "and 3 more" in text

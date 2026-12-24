@@ -3,7 +3,8 @@
 Not an MCP server, on purpose. info@ mail and voicemail notices can contain member
 information, which must not reach the hosted AI model, so Phoebe in chat has **no mail
 tool**. A scheduled script sorts new mail with fixed rules (`triage.py`) and posts
-categories, counts, and links: no sender, subject, or text.
+one line per email (what kind, and a link) and one link that lists them all in Gmail: no
+sender, subject, or text.
 
 - Token: `/opt/secrets/gmail.token`, scope `gmail.readonly`. A token that can do more is refused.
 - State: `phoebe-state/cache/inbox_seen.json` (Gmail message IDs only).
