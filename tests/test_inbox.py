@@ -190,7 +190,7 @@ def test_service_mail_is_named_from_our_list():
     mail = read_message(raw(sender="A <no-reply@notify.planningcenteronline.com>", subject="SECRET"))
     assert classify(mail) == "service"
     text = inbox_report.post([(classify(mail), mail.message_id, triage.service(mail))], NOW, {})
-    assert "Planning Center notice: <" in text and "SECRET" not in text
+    assert "Looks like a Planning Center notice: <" in text and "SECRET" not in text
 
 
 def test_a_service_never_outranks_a_pastoral_need():
@@ -209,3 +209,23 @@ def test_one_link_lists_them_all():
 def test_a_long_list_is_cut_short():
     text = inbox_report.post([("look", f"{n}@x.co", None) for n in range(15)], NOW, {})
     assert text.count("• Other email") == 12 and "and 3 more" in text
+    together = [line for line in text.splitlines() if "See these 12" in line][0]
+    assert "11%40x.co" in together and "12%40x.co" not in together
+
+
+def test_a_flood_does_not_hide_another_kind():
+    found = [("bill", f"{n}@x.co", None) for n in range(14)] + [("look", "o@x.co", None)]
+    text = inbox_report.post(found, NOW, {"look": "<@U2>"})
+    assert "2 Bill or invoice; 1 Other email <@U2>" in text
+
+
+def test_reply_to_cannot_borrow_a_service_name():
+    mail = read_message(raw(sender="Bad <b@bad.example>",
+                            extra=[{"name": "Reply-To", "value": "x@planningcenteronline.com"}]))
+    assert triage.service(mail) is None
+
+
+def test_a_group_rewritten_service_is_still_recognised():
+    mail = read_message(raw(sender="'PCO' via Administrative <info@redeemercolorado.com>",
+                            extra=[{"name": "X-Original-From", "value": "n@planningcenteronline.com"}]))
+    assert triage.service(mail) == "Planning Center"

@@ -52,18 +52,26 @@ def post(found: list[tuple[str, str, str | None]], now: datetime, mentions: dict
         if category == "pastoral":
             heading = f"*{heading}*"
         elif category == "service" and service:
-            heading = f"{service} notice"
+            heading = f"Looks like a {service} notice"
         url = link(message_id)
         line = f"• {heading}: " + (f"<{url}|open>" if url else "find it in info@")
         if mentions.get(category) and category not in tagged:
             line += f" {mentions[category]}"
             tagged.add(category)
         lines.append(line)
-    if number > MAX_LINES:
-        lines.append(f"• and {number - MAX_LINES} more")
-    together = link_all([message_id for _, message_id, _ in listed])
+    hidden = [category for category, _, _ in listed[MAX_LINES:]]
+    if hidden:                    # a flood of one kind must not hide that another kind arrived
+        kinds = []
+        for category in dict.fromkeys(hidden):
+            kind = f"{hidden.count(category)} {CATEGORIES[category]}"
+            if mentions.get(category) and category not in tagged:
+                kind += f" {mentions[category]}"
+            kinds.append(kind)
+        lines.append(f"• and {len(hidden)} more, not linked here (check info@): {'; '.join(kinds)}")
+    together = link_all([message_id for _, message_id, _ in listed[:MAX_LINES]])
     if together:
-        lines.append(f"<{together}|See them all in Gmail>, with who sent each one and the subject.")
+        which = f"these {MAX_LINES}" if hidden else "them all"
+        lines.append(f"<{together}|See {which} in Gmail>, with who sent each one and the subject.")
     quiet = [f"{n} {label}" for n, label in
              ((sum(1 for item in found if item[0] == c), label) for c, label in
               (("vendor", "newsletters or sales emails"), ("spam", "that Gmail marked as spam"))) if n]
