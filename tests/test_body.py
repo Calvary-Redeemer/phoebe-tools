@@ -129,3 +129,13 @@ FAIL = "mx.google.com; dmarc=fail header.from=cfc.example"
 ])
 def test_only_a_verified_cfc_email_is_used(raw, ok):
     assert cfc.genuine(raw, "cfc.example") is ok
+
+
+def test_planning_center_calendar_is_off_unless_switched_on(tmp_path):
+    from servers.pco.body_facts import use_calendar
+    path = tmp_path / "c.yaml"
+    for text, want in (("life_in_body:\n  cfc_from: ''\n", False), ("a: 1\n", False),
+                       ("life_in_body:\n  pco_calendar: 'false'\n", False),
+                       ("life_in_body:\n  pco_calendar: true\n", True)):
+        path.write_text(text)
+        assert use_calendar(str(path)) is want
