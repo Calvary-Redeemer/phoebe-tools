@@ -23,14 +23,15 @@ CATEGORIES = {
     "pastoral": "Pastoral, please read soon",
     "voicemail": "Voicemail",
     "help": "Request for financial help",
-    "leadership": "Needs leadership",
+    "leadership": "May need the elders",
     "government": "Government notice",
     "contact_form": "Website contact form",
     "bill": "Bill or invoice",
     "building": "Building use request",
     "cfc": "CFC email",
-    "account": "Account or sign-in notice",
-    "look": "Needs a look (no rule matched)",
+    "account": "Sign-in or security notice",
+    "service": "Notice from a service we use",
+    "look": "Other email",
     "vendor": "Vendor pitch or newsletter",
     "spam": "Gmail marked it spam",
 }
@@ -66,6 +67,10 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
                "church software", "unsubscribe"),
 }
 ORDER = ("help", "leadership", "government", "contact_form", "bill", "building", "account")
+# Services the church uses. The post names the service from this list, never from the mail itself.
+SERVICES = {"planningcenteronline.com": "Planning Center", "mailchimp.com": "Mailchimp",
+            "google.com": "Google", "amazon.com": "Amazon", "thechurchco.com": "The Church Co"}
+GROUP_DOMAINS = ("redeemercolorado.com", "redeemer.faith")
 SENDER_DOMAINS = {"government": (".gov", ".state.co.us"), "cfc": ()}
 AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".amr")
 
@@ -85,6 +90,7 @@ class Mail:
     labels: frozenset[str]
     attachments: tuple[tuple[str, str], ...]   # (mime type, file name)
     message_id: str      # the RFC Message-ID, without brackets
+    claimed: str = ""    # who the message says it is from; never Reply-To
 
 
 def _decode(data: str) -> str:
@@ -119,7 +125,10 @@ def read_message(raw: dict[str, Any]) -> Mail:
     body = " ".join(plain or rich) or html.unescape(raw.get("snippet", ""))
     # A group rewrites some outside senders to its own address and keeps the real one here.
     sender = headers.get("x-original-from") or headers.get("reply-to") or headers.get("from", "")
-    return Mail(sender=parseaddr(sender)[1].lower(), subject=headers.get("subject", ""),
+    claimed = parseaddr(headers.get("from", ""))[1].lower()
+    if claimed.rpartition("@")[2] in GROUP_DOMAINS:       # the group rewrote it
+        claimed = parseaddr(headers.get("x-original-from", ""))[1].lower()
+    return Mail(claimed=claimed, sender=parseaddr(sender)[1].lower(), subject=headers.get("subject", ""),
                 body=body[:MAX_BODY], labels=frozenset(raw.get("labelIds") or []),
                 attachments=tuple(attachments), message_id=headers.get("message-id", "").strip(" <>"))
 
@@ -140,6 +149,12 @@ def _from(sender: str, entries: tuple[str, ...]) -> bool:
         elif domain == entry or domain.endswith("." + entry):
             return True
     return False
+
+
+def service(mail: Mail) -> str | None:
+    """The service a message says it is from. The info@ group rewrites these senders, so Google
+    can't vouch for them: the post says "looks like", and this only ever changes a label."""
+    return next((name for domain, name in SERVICES.items() if _from(mail.claimed, (domain,))), None)
 
 
 def classify(mail: Mail, rules: Rules | None = None) -> str:
@@ -167,6 +182,8 @@ def classify(mail: Mail, rules: Rules | None = None) -> str:
     for category in ORDER:
         if sender(category) or words(category):
             return category
+    if service(mail) and "CATEGORY_PROMOTIONS" not in mail.labels:
+        return "service"
     if words("vendor") or "CATEGORY_PROMOTIONS" in mail.labels:
         return "vendor"
     return "look"

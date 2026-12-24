@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from servers.gmail.client import GmailClient
-from servers.gmail.triage import CATEGORIES, Rules, classify, read_message
+from servers.gmail.triage import CATEGORIES, Rules, classify, read_message, service
 from shared import inbox_report
 
 GROUP = ("info@redeemercolorado.com", "info@redeemer.faith")
@@ -95,9 +95,9 @@ def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | N
         raw = client.message(message_id)          # a failed read stops the run; it is tried again
         try:
             mail = read_message(raw)
-            found.append((classify(mail, rules), mail.message_id))
+            found.append((classify(mail, rules), mail.message_id, service(mail)))
         except Exception:                          # one odd message must not block all the others
-            found.append(("look", ""))
+            found.append(("look", "", None))
     if counts_days:
         return inbox_report.counts(found)
     mentions = {str(k): str(v) for k, v in (settings.get("mentions") or {}).items()}
