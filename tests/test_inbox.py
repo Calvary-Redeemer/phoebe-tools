@@ -76,11 +76,12 @@ def test_html_only_mail_is_read():
 def test_post_carries_no_mail_content():
     mails = [read_message(raw(subject="SECRET-SUBJECT", body="Jane Doe is in the hospital",
                               sender="Jane Doe <jane@example.com>", mid="m1@mail.example.com"))]
-    text = inbox_report.post([(classify(m), m.message_id, None) for m in mails], NOW,
-                             {"pastoral": "<@U1>"})
+    text = inbox_report.post([(classify(m), m.message_id, m.arrived) for m in mails], NOW,
+                             {"pastoral": "<@U1>"}, "reader@redeemercolorado.com")
     for private in ("SECRET", "Jane", "jane@", "hospital "):
         assert private not in text
     assert "rfc822msgid%3Am1%40mail.example.com" in text and "<@U1>" in text
+    assert "authuser=reader@redeemercolorado.com#search/" in text
 
 
 def test_hostile_message_id_is_not_put_in_the_post():
@@ -110,7 +111,7 @@ def test_run_reports_once_and_only_reads(tmp_path):
     messages = {"b2": raw(subject="Invoice", mid="2@x.co"), "a1": raw(mid="1@x.co")}
     calls = []
     first = inbox_job.run(client(messages, calls=calls), tmp_path, NOW)
-    assert "Bill or invoice: <" in first and "Other email: <" in first and "2 emails to check" in first
+    assert "Pay or file a bill" in first and "Read an email and reply" in first and "2 things to do" in first
     assert inbox_job.run(client(messages), tmp_path, NOW) is None
     assert {m for m, path in calls if "gmail" in path} == {"GET"}
     saved = json.loads((tmp_path / "cache" / "inbox_seen.json").read_text())
@@ -143,7 +144,7 @@ def test_query_covers_both_domains():
 def test_one_unreadable_message_does_not_block_the_rest(tmp_path):
     messages = {"a1": {"payload": {"headers": "not a list"}}, "b2": raw(subject="Invoice")}
     text = inbox_job.run(client(messages), tmp_path, NOW)
-    assert "Bill or invoice: <" in text and "Other email: find it in info@" in text
+    assert "Pay or file a bill" in text and "Read an email and reply" in text
 
 
 def _limited_client(refusals):
@@ -186,31 +187,39 @@ def test_many_reads_are_spaced_out():
     assert waits == [gc.SECONDS_PER_READ] * 3
 
 
-def test_service_mail_is_named_from_our_list():
-    mail = read_message(raw(sender="A <no-reply@notify.planningcenteronline.com>", subject="SECRET"))
-    assert classify(mail) == "service"
-    text = inbox_report.post([(classify(mail), mail.message_id, triage.service(mail))], NOW, {})
-    assert "Looks like a Planning Center notice: <" in text and "SECRET" not in text
-
-
 def test_a_service_never_outranks_a_pastoral_need():
     mail = read_message(raw(sender="n@planningcenteronline.com", body="Please pray for us."))
     assert classify(mail) == "pastoral"
 
 
-def test_one_link_lists_them_all():
-    text = inbox_report.post([("look", "a@x.co", None), ("bill", "b@x.co", None),
-                              ("spam", "c@x.co", None)], NOW, {})
-    together = [line for line in text.splitlines() if "See them all" in line][0]
-    assert "a%40x.co" in together and "b%40x.co" in together and "c%40x.co" not in together
-    assert "%20OR%20" in together
+def test_no_links_unless_the_account_is_named():
+    text = inbox_report.post([("look", "a@x.co", NOW)], NOW, {})
+    assert "http" not in text and "arrived 9:00 AM" in text and "by the time they arrived" in text
+    for bad in ("x> <!channel>", "not an address"):
+        assert "http" not in inbox_report.post([("look", "a@x.co", NOW)], NOW, {}, bad)
+
+
+def test_each_line_says_what_to_do_and_the_rest_is_only_counted():
+    text = inbox_report.post([("bill", "a@x.co", None), ("service", "b@x.co", None),
+                              ("automated", "c@x.co", None), ("spam", "d@x.co", None)], NOW, {})
+    assert "1 thing to do" in text and "• Pay or file a bill" in text
+    assert "No action needed: 2 automatic notices, 1 spam." in text
+
+
+def test_nothing_to_do_means_no_post_even_with_notices():
+    assert inbox_report.post([("service", "a@x.co", None), ("cfc", "b@x.co", None)], NOW, {}) is None
+
+
+def test_machine_mail_is_automated_but_shared_addresses_are_people():
+    assert classify(read_message(raw(sender="x@no-reply.example", body="x"))) == "look"
+    assert classify(read_message(raw(sender="no-reply@example.org", body="x"))) == "automated"
+    assert classify(read_message(raw(sender="info@example.org", body="x"))) == "look"
+    assert classify(read_message(raw(sender="no-reply@example.org", body="Please pray for us"))) == "pastoral"
 
 
 def test_a_long_list_is_cut_short():
     text = inbox_report.post([("look", f"{n}@x.co", None) for n in range(15)], NOW, {})
-    assert text.count("• Other email") == 12 and "and 3 more" in text
-    together = [line for line in text.splitlines() if "See these 12" in line][0]
-    assert "11%40x.co" in together and "12%40x.co" not in together
+    assert text.count("• Read an email") == 12 and "and 3 more: 3 Other email" in text
 
 
 def test_a_flood_does_not_hide_another_kind():
