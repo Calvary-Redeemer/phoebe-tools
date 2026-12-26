@@ -13,6 +13,8 @@ import hashlib
 import re
 from pathlib import Path
 
+import httpx
+
 from shared import website
 
 TIMEOUT = 45_000
@@ -70,10 +72,14 @@ class Site:
                 "heading": heading, "questions": questions}
 
     def file_hash(self, url: str) -> str:
-        response = self.page.context.request.get(url, timeout=BIG_FILE_TIMEOUT)
-        if not response.ok:
-            raise LayoutChanged(f"The slides link answered HTTP {response.status}.")
-        return hashlib.sha256(response.body()).hexdigest()
+        # Streamed: the browser's own request holds the whole file in memory more than once.
+        digest = hashlib.sha256()
+        with httpx.stream("GET", url, timeout=BIG_FILE_TIMEOUT / 1000, follow_redirects=True) as response:
+            if not response.is_success:
+                raise LayoutChanged(f"The slides link answered HTTP {response.status_code}.")
+            for chunk in response.iter_bytes(1 << 20):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     # ---- the editor ----
 

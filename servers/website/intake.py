@@ -156,7 +156,8 @@ def intake(now: datetime, config: approvals.Config, remind: bool = False) -> lis
 
     # Problems are said once; a reminder says them and what is missing again.
     problems = [_safe(p) for p in [*(manifest.get("problems") or []), *problems]]
-    missing = [name for name in ("slides", "questions") if not manifest.get(name)]
+    missing = [name for name in ("slides", "questions")                # a refused file is there: its
+               if not manifest.get(name) and name not in (manifest.get("refused") or [])]  # problem says why
     said = root / "website-job" / "said.json"
     before = (website.read_file(said) or {}).get("problems")
     if remind and missing:

@@ -81,13 +81,19 @@ def fetch(drive, site: Site, now: datetime) -> dict:
     sunday = website.coming_sunday(now)
     picked, problems = website.match_files(drive.files(), sunday)
     manifest = {"checked_at": now.isoformat(timespec="seconds"), "sunday": sunday.isoformat(),
-                "slides": None, "questions": None, "problems": problems, "published": _published()}
+                "slides": None, "questions": None, "refused": [], "problems": problems, "published": _published()}
     record = picked["slides"]
     if record:
         limit = website.MAX_SLIDES_BYTES
         data = drive.download(record) if int(record.get("size") or 0) <= limit else None
-        if data is None or not data.startswith(b"%PDF") or len(data) > limit:
-            problems.append(f"{record['name']} isn't a PDF of {limit // 1024 // 1024} MB or less.")
+        size = max(int(record.get("size") or 0), len(data or b""))
+        if size > limit:
+            manifest["refused"].append("slides")
+            problems.append(f"{record['name']} is {-(-size // 1048576)} MB, over the {limit // 1048576} MB limit, "
+                            "so last week's slides stay on the site.")
+        elif not data.startswith(b"%PDF"):
+            manifest["refused"].append("slides")
+            problems.append(f"{record['name']} isn't a PDF, so last week's slides stay on the site.")
         else:
             digest = hashlib.sha256(data).hexdigest()
             target = box("inbox") / sunday.isoformat() / f"{sunday.isoformat()}-slides-{digest[:8]}.pdf"
@@ -103,6 +109,7 @@ def fetch(drive, site: Site, now: datetime) -> dict:
         except drive_module.DriveError:
             raise
         except Exception as exc:
+            manifest["refused"].append("questions")
             problems.append(f"I couldn't read the questions in {record['name']}: {exc}.")
         else:
             manifest["questions"] = {"id": record["id"], "name": record["name"], "items": items}
