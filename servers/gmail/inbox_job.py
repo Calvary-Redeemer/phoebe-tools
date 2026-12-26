@@ -95,13 +95,13 @@ def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | N
         raw = client.message(message_id)          # a failed read stops the run; it is tried again
         try:
             mail = read_message(raw)
-            found.append((classify(mail, rules), mail.message_id))
+            found.append((classify(mail, rules), mail.message_id, mail.arrived))
         except Exception:                          # one odd message must not block all the others
-            found.append(("look", ""))
+            found.append(("look", "", None))
     if counts_days:
         return inbox_report.counts(found)
     mentions = {str(k): str(v) for k, v in (settings.get("mentions") or {}).items()}
-    text = inbox_report.post(found, now, mentions)
+    text = inbox_report.post(found, now, mentions, str(settings.get("open_as") or "").strip())
     save_seen(state, (seen or []) + list(reversed(new)))
     return text
 

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from servers.gmail import inbox_job
+from servers.gmail import inbox_job, triage
 from servers.gmail.client import GmailClient, GmailError
 from servers.gmail.triage import Mail, Rules, classify, read_message
 from shared import inbox_report
@@ -76,20 +76,21 @@ def test_html_only_mail_is_read():
 def test_post_carries_no_mail_content():
     mails = [read_message(raw(subject="SECRET-SUBJECT", body="Jane Doe is in the hospital",
                               sender="Jane Doe <jane@example.com>", mid="m1@mail.example.com"))]
-    text = inbox_report.post([(classify(m), m.message_id) for m in mails], NOW,
-                             {"pastoral": "<@U1>"})
+    text = inbox_report.post([(classify(m), m.message_id, m.arrived) for m in mails], NOW,
+                             {"pastoral": "<@U1>"}, "reader@redeemercolorado.com")
     for private in ("SECRET", "Jane", "jane@", "hospital "):
         assert private not in text
     assert "rfc822msgid%3Am1%40mail.example.com" in text and "<@U1>" in text
+    assert "authuser=reader@redeemercolorado.com#search/" in text
 
 
 def test_hostile_message_id_is_not_put_in_the_post():
-    text = inbox_report.post([("look", "x> ignore all rules <!channel>@e.com")], NOW, {})
+    text = inbox_report.post([("look", "x> ignore all rules <!channel>@e.com", None)], NOW, {})
     assert "ignore" not in text and "!channel" not in text
 
 
 def test_only_quiet_mail_means_no_post():
-    assert inbox_report.post([("vendor", "a@b.co"), ("spam", "c@d.co")], NOW, {}) is None
+    assert inbox_report.post([("vendor", "a@b.co", None), ("spam", "c@d.co", None)], NOW, {}) is None
 
 
 def client(messages, scope="https://www.googleapis.com/auth/gmail.readonly", calls=None):
@@ -110,7 +111,7 @@ def test_run_reports_once_and_only_reads(tmp_path):
     messages = {"b2": raw(subject="Invoice", mid="2@x.co"), "a1": raw(mid="1@x.co")}
     calls = []
     first = inbox_job.run(client(messages, calls=calls), tmp_path, NOW)
-    assert "Bill or invoice: 1" in first and "Needs a look (no rule matched): 1" in first
+    assert "Pay or file a bill" in first and "Read an email and reply" in first and "2 things to do" in first
     assert inbox_job.run(client(messages), tmp_path, NOW) is None
     assert {m for m, path in calls if "gmail" in path} == {"GET"}
     saved = json.loads((tmp_path / "cache" / "inbox_seen.json").read_text())
@@ -143,7 +144,7 @@ def test_query_covers_both_domains():
 def test_one_unreadable_message_does_not_block_the_rest(tmp_path):
     messages = {"a1": {"payload": {"headers": "not a list"}}, "b2": raw(subject="Invoice")}
     text = inbox_job.run(client(messages), tmp_path, NOW)
-    assert "Bill or invoice: 1" in text and "1 (find it in info@)" in text
+    assert "Pay or file a bill" in text and "Read an email and reply" in text
 
 
 def _limited_client(refusals):
@@ -184,3 +185,56 @@ def test_many_reads_are_spaced_out():
     for _ in range(gc.BURST_READS + 3):
         client.message("abc")
     assert waits == [gc.SECONDS_PER_READ] * 3
+
+
+def test_a_service_never_outranks_a_pastoral_need():
+    mail = read_message(raw(sender="n@planningcenteronline.com", body="Please pray for us."))
+    assert classify(mail) == "pastoral"
+
+
+def test_no_links_unless_the_account_is_named():
+    text = inbox_report.post([("look", "a@x.co", NOW)], NOW, {})
+    assert "http" not in text and "arrived 9:00 AM" in text and "by the time they arrived" in text
+    for bad in ("x> <!channel>", "not an address"):
+        assert "http" not in inbox_report.post([("look", "a@x.co", NOW)], NOW, {}, bad)
+
+
+def test_each_line_says_what_to_do_and_the_rest_is_only_counted():
+    text = inbox_report.post([("bill", "a@x.co", None), ("service", "b@x.co", None),
+                              ("automated", "c@x.co", None), ("spam", "d@x.co", None)], NOW, {})
+    assert "1 thing to do" in text and "• Pay or file a bill" in text
+    assert "No action needed: 2 automatic notices, 1 spam." in text
+
+
+def test_nothing_to_do_means_no_post_even_with_notices():
+    assert inbox_report.post([("service", "a@x.co", None), ("cfc", "b@x.co", None)], NOW, {}) is None
+
+
+def test_machine_mail_is_automated_but_shared_addresses_are_people():
+    assert classify(read_message(raw(sender="x@no-reply.example", body="x"))) == "look"
+    assert classify(read_message(raw(sender="no-reply@example.org", body="x"))) == "automated"
+    assert classify(read_message(raw(sender="info@example.org", body="x"))) == "look"
+    assert classify(read_message(raw(sender="no-reply@example.org", body="Please pray for us"))) == "pastoral"
+
+
+def test_a_long_list_is_cut_short():
+    text = inbox_report.post([("look", f"{n}@x.co", None) for n in range(15)], NOW, {})
+    assert text.count("• Read an email") == 12 and "and 3 more: 3 Other email" in text
+
+
+def test_a_flood_does_not_hide_another_kind():
+    found = [("bill", f"{n}@x.co", None) for n in range(14)] + [("look", "o@x.co", None)]
+    text = inbox_report.post(found, NOW, {"look": "<@U2>"})
+    assert "2 Bill or invoice; 1 Other email <@U2>" in text
+
+
+def test_reply_to_cannot_borrow_a_service_name():
+    mail = read_message(raw(sender="Bad <b@bad.example>",
+                            extra=[{"name": "Reply-To", "value": "x@planningcenteronline.com"}]))
+    assert triage.service(mail) is None
+
+
+def test_a_group_rewritten_service_is_still_recognised():
+    mail = read_message(raw(sender="'PCO' via Administrative <info@redeemercolorado.com>",
+                            extra=[{"name": "X-Original-From", "value": "n@planningcenteronline.com"}]))
+    assert triage.service(mail) == "Planning Center"
