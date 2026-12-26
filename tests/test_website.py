@@ -212,7 +212,8 @@ def test_an_oversized_slides_file_is_reported_without_downloading_it(state):
             return {}
 
     manifest = worker.fetch(Drive(), Site(), datetime.now(timezone.utc))
-    assert manifest["slides"] is None and "150 MB or less" in manifest["problems"][0]
+    assert manifest["slides"] is None and manifest["refused"] == ["slides"]
+    assert "is 251 MB, over the 250 MB limit" in manifest["problems"][0]
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
@@ -229,3 +230,14 @@ def test_a_word_file_that_declares_a_dtd_is_refused_before_anything_expands(enco
         docx.writestr("word/document.xml", xml.encode(encoding))
     with pytest.raises(ValueError, match="DTD"):
         drive.question_lines({"name": "q.docx"}, buffer.getvalue())
+
+
+def test_a_refused_file_is_not_also_reported_as_missing(state):
+    manifest(state, slides=False, questions=False)
+    path = state / "website" / "inbox" / "manifest.json"
+    data = website.read_file(path)
+    data.update(refused=["slides"], problems=["x slides.pdf is 260 MB, over the 250 MB limit."])
+    website.write_file(path, data)
+    lines = intake.intake(NOW, CONFIG, remind=True)
+    assert any("nothing yet" in line and "questions" in line and "slides" not in line for line in lines)
+    assert any("260 MB" in line for line in lines)
