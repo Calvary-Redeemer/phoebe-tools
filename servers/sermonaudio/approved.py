@@ -1,31 +1,28 @@
 """Making a SermonAudio change that a person approved with a ✅ (see shared/approvals.py).
 
-One kind so far, `listing_add_passage`: Sunday's listing title was the sermon title alone, and
-the proposal puts the passage in front of it ("Isaiah 40:1-11 | A Revelation of …") and fills
-an empty Bible text field.
+One kind so far, `listing_add_passage`: Sunday's listing title had no passage, and the
+proposal makes it "Passage | Sermon Title" as Planning Center has it ("Isaiah 40:1-11 | A
+Revelation of …") and fills an empty Bible text field. The sermon title may differ from the old
+one; the post shows both before anyone approves.
 
 The approved file is not trusted blindly. Before anything is sent, this module checks that
 the proposal still has the shape of that one kind of change: one listing, the title and at
-most the Bible text, the new title being a passage, a bar, and the old title. Then the same
+most the Bible text, the new title being a passage, a bar, and a title, over a title with none. Then the same
 code that makes Job D's own fixes does the writing (servers/sermonaudio/fixes.py), with all
 its limits: the listing must still be dated that Sunday and still hold the old value, once
 per field per listing, read back afterwards, the listing as it was saved first.
 """
 from __future__ import annotations
 
-import re
 from datetime import date, datetime
 
 from servers.sermonaudio.client import SermonAudioClient
 from servers.sermonaudio.fixes import FixError, _current, apply_fixes
 from shared import approvals
+from shared.passages import find_passage, passage_key
 
 SYSTEM = "sermonaudio"
 _LABEL = {"fullTitle": "the title", "bibleText": "the Bible text"}
-
-
-def _loose(text: str | None) -> str:
-    return re.sub(r"[^a-z0-9]", "", (text or "").casefold())
 
 
 def _fixes(proposal: dict) -> tuple[str, str, list[dict]]:
@@ -39,8 +36,9 @@ def _fixes(proposal: dict) -> tuple[str, str, list[dict]]:
         raise FixError("the approved change isn't a passage being added to one listing's title.")
     title = changes[0]
     passage, bar, rest = title["new"].partition(" | ")
-    if not bar or not passage.strip() or not title["old"].strip() or _loose(rest) != _loose(title["old"]):
-        raise FixError("the approved title isn't a passage, a bar, and the title the listing had.")
+    old = title["old"].strip()
+    if not bar or not passage_key(passage) or not rest.strip() or not old or "|" in old or find_passage(old):
+        raise FixError("the approved title isn't a passage and a sermon title going over a title that had no passage.")
     if len(changes) == 2 and (changes[1]["old"] != "" or changes[1]["new"] != passage):
         raise FixError("the approved Bible text isn't the title's passage going into an empty field.")
     return ids.pop(), days.pop(), [{"field": c["field"], "old": c["old"], "new": c["new"], "parts": []} for c in changes]

@@ -92,17 +92,17 @@ def render(result: dict, *, done: bool = False, listing: dict | None = None) -> 
     ]))
 
     fixed = [part_sentence(part, done) for fix in result.get("fixes") or [] for part in fix["parts"]]
-    # A change waiting for a ✅ is said on its own lines, not under "Needs a person".
+    # A change waiting for a ✅ is said on its own lines, not under "To do".
     proposal = result.get("proposal") or {}
     asked = [f for f in findings if proposal.get("code") and f.get("code") in PROPOSED_BY.get(proposal.get("kind"), ())]
     for_a_person = [f["message"] for f in findings if not f.get("ok") and f not in asked]
     fine = [f["message"] for f in findings if f.get("ok")]
 
     lines += _labelled("Fixed" if done else "Would fix", "Fixed" if done else "Would fix", fixed)
-    lines += _labelled("Needs a person", "Needs a person", for_a_person)
+    lines += _labelled("To do", "To do", for_a_person)
     lines += [f"✅ {message}" for message in fine]
     if asked:
-        lines += [f["message"][:1].upper() + f["message"][1:] for f in asked]
+        lines += [proposal["note"]] if proposal.get("note") else []
         lines.append(ask_line(proposal))
     if not fixed and not for_a_person and not fine and not asked:
         lines.append("✅ Matches Sunday's plan.")

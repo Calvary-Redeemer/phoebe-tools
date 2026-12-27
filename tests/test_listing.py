@@ -216,7 +216,7 @@ def test_with_only_one_readable_place_in_the_plan_nothing_is_changed():
         listing(title="Luke 19:11-17 | Ready for His Return", bible="Luke 19:11-17"))
     assert result["fixes"] == []
     assert codes(result) == ["listing_passage_mismatch"]
-    assert "only one place I can read, so nothing was changed" in result["report"]
+    assert "Fix whichever is wrong" in result["report"]
 
 
 def test_three_different_versions_change_nothing():
@@ -262,7 +262,7 @@ def test_joe_is_not_joel_and_a_speaker_is_only_set_to_a_name_already_on_a_listin
     detail = the_plan(sermon="Sermon: Genesis 4:17-5.32 | Seeds of Sin & Hope | Joel Sample", team=team)
     result = run(detail, listing(speaker="Joe Sample"))
     assert result["fixes"] == [] and codes(result) == ["listing_speaker_mismatch"]
-    assert "isn't on a recent listing, so I left it" in result["report"]
+    assert "set the speaker to \"Joel Sample\"" in result["report"]
 
     earlier = listing(title="Genesis 3:1-7 | First Sin", speaker="Joel Sample", day="2026-11-08",
                       bible="Genesis 3:1-7", sid="1108261900")
@@ -314,14 +314,14 @@ def test_no_audio_and_no_series_are_for_a_person():
     result = run(the_plan(), listing(secs=None, series=None))
     assert codes(result) == ["listing_no_audio", "listing_no_series"] and result["fixes"] == []
     assert result["report"].splitlines()[2] == "Matt Example · no series · no audio"
-    assert result["report"].splitlines()[3] == "*Needs a person:*"
+    assert result["report"].splitlines()[3] == "*To do:*"
 
 
 def test_a_new_series_in_planning_center_with_the_listing_still_in_last_week_s_series():
     advent = the_plan(series="The Promised Messiah")
     result = run(advent, listing(), previous_series="Foundations: The Book of Genesis")
     assert codes(result) == ["listing_series_unchanged"]
-    assert "starts a new series this Sunday (\"The Promised Messiah\")" in result["report"]
+    assert "move the listing to the new series, \"The Promised Messiah\"" in result["report"]
     # a new SermonAudio series, or the same Planning Center series as last week, is fine
     assert run(advent, listing(series="Advent 2026"), previous_series="Foundations: The Book of Genesis")["matches"]
     assert run(the_plan(series="Foundations: The Book of Genesis"), listing(),

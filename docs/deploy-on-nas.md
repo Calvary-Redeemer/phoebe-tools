@@ -315,7 +315,7 @@ Pat Example · Foundations in Genesis · 51:40
 
 ```
 *Fixed:* the passage said "Isaiah 9:1-17"; the plan title and sermon item both say "Isaiah 9:1-7".
-*Needs a person:* the listing has no audio attached.
+*To do:* Upload the audio to the SermonAudio listing.
 ```
 
 **Schedule it** (Sunday 4:00 pm and Monday 9:00 am, church time):
