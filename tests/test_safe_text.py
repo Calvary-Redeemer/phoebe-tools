@@ -31,3 +31,8 @@ def test_filtering_cannot_put_a_link_together(text):
     import re
     assert not re.search(r"\w\.\w", plain(text, 90))
     assert not re.search(r"\w\.\w", clean_topic(text, text))
+
+
+@pytest.mark.parametrize("hidden", ["\u034f", "\ufe0f", "\u3164", "\U000e0100"])
+def test_unseen_characters_do_not_split_a_word(hidden):
+    assert plain(f"gi{hidden}ft cards", 90) == "gift cards"
