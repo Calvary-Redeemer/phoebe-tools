@@ -46,6 +46,8 @@ def build_changes(manifest: dict, heading: dict | None) -> tuple[list[dict], lis
             if old and old != published:
                 change(field, old, f"sha256:{slides['sha256']} {slides['name']}")
                 changes[-1]["file_id"] = slides["id"]
+                if slides.get("source_sha256"):     # shrunk: what the folder must still hold at publish
+                    changes[-1]["source_sha256"] = slides["source_sha256"]
     questions = manifest.get("questions")
     if questions:
         if not heading or heading.get("sunday") != manifest["sunday"] or not heading.get("heading"):
@@ -71,6 +73,10 @@ def proposal_post(code: str, manifest: dict, changes: list[dict]) -> list[str]:
         slides = manifest["slides"]
         pages = f", {slides['pages']} pages" if slides.get("pages") else ""
         lines.append(f"Slides: <https://drive.google.com/file/d/{slides['id']}/view|{_safe(slides['name'])}>{pages}")
+        if slides.get("source_sha256"):
+            sizes = [f"{max(1, round(slides[k] / 1_000_000))} MB" for k in ("original_bytes", "bytes")]
+            note = " Its pictures were recompressed, so check they still look right." if slides.get("recompressed") else ""
+            lines.append(f"Too big for ChurchCo at {sizes[0]}, so I'll upload a {sizes[1]} copy.{note}")
     if "heading" in fields:
         lines.append(f"Heading: {_safe(fields['heading']['new'])}")
     if "questions" in fields:

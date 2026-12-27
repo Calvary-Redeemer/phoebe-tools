@@ -7,6 +7,10 @@ drive). Put the Sunday's date in each name: `1-3-27 slides.pdf`, `1-3-27 questio
 (`2027-01-03` works too). A file without a clear date is not used, and Phoebe says so.
 Phoebe posts what she found; a ✅ on that post publishes it.
 
+ChurchCo refuses a PDF over 150 MB. Upload the Canva export whatever its size: up to 400 MB,
+the job uploads a shrunken copy (`servers/churchco/shrink.py`) and says so in the post. The
+file in the folder is not changed.
+
 | Part | Where | Holds |
 |---|---|---|
 | `servers/churchco` (worker, site, drive) | `phoebe-website` container | ChurchCo login, Drive key |

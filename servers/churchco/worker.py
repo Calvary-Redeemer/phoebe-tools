@@ -76,6 +76,59 @@ def _published() -> dict[str, str]:
     return website.read_file(box("published.json")) or {}
 
 
+def _version(record: dict) -> list:
+    return [record.get("modifiedTime"), record.get("size")]
+
+
+def _shrunk_before(record: dict) -> dict | None:
+    """Last time's entry, if it was shrunk from this same version of the file. It saves
+    downloading and shrinking a large file every ten minutes."""
+    slides = (website.read_file(box("inbox") / "manifest.json") or {}).get("slides") or {}
+    if not record.get("modifiedTime") or not slides.get("source_sha256") or slides.get("id") != record["id"] \
+            or slides.get("version") != _version(record) or slides.get("name") != record["name"] \
+            or not (box("inbox") / slides["file"]).is_file():
+        return None
+    return slides
+
+
+def _prepare_slides(record: dict, drive, sunday: date, problems: list[str]) -> dict | None:
+    """Download the slides, shrink a copy if ChurchCo would refuse it, and save what to publish.
+    None, with the reason added to `problems`, if there is nothing that can be published."""
+    name, kept = record["name"], "so last week's slides stay on the site"
+    limit, source_limit = website.MAX_SLIDES_BYTES, website.MAX_SOURCE_BYTES
+    data = drive.download(record) if int(record.get("size") or 0) <= source_limit else None
+    size = max(int(record.get("size") or 0), len(data or b""))
+    if size > source_limit:
+        problems.append(f"{name} is {-(-size // 1048576)} MB, more than the {source_limit // 1048576} MB I can "
+                        f"shrink, {kept}. A smaller export in its place will be picked up.")
+        return None
+    if not data.startswith(b"%PDF"):
+        problems.append(f"{name} isn't a PDF, {kept}.")
+        return None
+    extra = {}
+    if size > website.SHRINK_OVER_BYTES:
+        try:
+            from servers.churchco import shrink
+            smaller = shrink.shrink(data, website.SHRINK_OVER_BYTES)
+        except Exception as exc:
+            print(f"shrink: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            smaller = None
+        if smaller:
+            extra = {"source_sha256": hashlib.sha256(data).hexdigest(), "version": _version(record),
+                     "original_bytes": size, "bytes": len(smaller[0]), "recompressed": smaller[1]}
+            data = smaller[0]
+        elif size > limit:
+            problems.append(f"{name} is {-(-size // 1048576)} MB and I couldn't get it under ChurchCo's "
+                            f"{limit // 1048576} MB limit, {kept}. A smaller export in its place will be picked up.")
+            return None
+    digest = hashlib.sha256(data).hexdigest()
+    target = box("inbox") / sunday.isoformat() / f"{sunday.isoformat()}-slides-{digest[:8]}.pdf"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return {"id": record["id"], "name": name, "sha256": digest, "file": str(target.relative_to(box("inbox"))),
+            "pages": drive_module.pdf_pages(data), **extra}
+
+
 def fetch(drive, site: Site, now: datetime) -> dict:
     """Download this Sunday's files and write the manifest."""
     sunday = website.coming_sunday(now)
@@ -84,25 +137,9 @@ def fetch(drive, site: Site, now: datetime) -> dict:
                 "slides": None, "questions": None, "refused": [], "problems": problems, "published": _published()}
     record = picked["slides"]
     if record:
-        limit = website.MAX_SLIDES_BYTES
-        data = drive.download(record) if int(record.get("size") or 0) <= limit else None
-        size = max(int(record.get("size") or 0), len(data or b""))
-        if size > limit:
+        manifest["slides"] = _shrunk_before(record) or _prepare_slides(record, drive, sunday, problems)
+        if not manifest["slides"]:
             manifest["refused"].append("slides")
-            problems.append(f"{record['name']} is {-(-size // 1048576)} MB, over ChurchCo's {limit // 1048576} MB limit, "
-                            "so last week's slides stay on the site. A smaller export (Canva: PDF Standard) "
-                            "in its place will be picked up.")
-        elif not data.startswith(b"%PDF"):
-            manifest["refused"].append("slides")
-            problems.append(f"{record['name']} isn't a PDF, so last week's slides stay on the site.")
-        else:
-            digest = hashlib.sha256(data).hexdigest()
-            target = box("inbox") / sunday.isoformat() / f"{sunday.isoformat()}-slides-{digest[:8]}.pdf"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-            manifest["slides"] = {"id": record["id"], "name": record["name"], "sha256": digest,
-                                  "file": str(target.relative_to(box("inbox"))),
-                                  "pages": drive_module.pdf_pages(data)}
     record = picked["questions"]
     if record:
         try:
@@ -168,8 +205,9 @@ def _folder_changed(drive, changes: dict) -> str | None:
     if slides:
         record = picked["slides"]
         digest = hashlib.sha256(drive.download(record)).hexdigest() if record else None
-        if not record or any(c.get("file_id") != record["id"] or not c["new"].startswith(f"sha256:{digest} ")
-                             for c in slides):
+        # A shrunk copy is published under its own hash; the folder still holds the original.
+        if not record or any(c.get("file_id") != record["id"]
+                             or (c.get("source_sha256") or c["new"][7:71]) != digest for c in slides):
             return "the slides file in the folder changed or was removed after the post."
     if "questions" in changes:
         record = picked["questions"]
