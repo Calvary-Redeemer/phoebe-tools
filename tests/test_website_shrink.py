@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import random
+import subprocess
 from datetime import datetime, timezone
 
 import pytest
@@ -109,3 +110,11 @@ def test_objects_referred_to_many_times_are_hashed_once():
     for _ in range(60):                     # 2**60 paths if each reference were walked again
         node = pdf.make_indirect(pikepdf.Array([node, node]))
     assert len(shrinker._fingerprint(node, {})) == 64
+
+
+def test_a_file_that_takes_too_long_or_cannot_be_read_fails_in_its_own_process(monkeypatch):
+    with pytest.raises(RuntimeError, match="shrinking stopped"):
+        shrinker.shrink(b"%PDF-not really", 10)
+    monkeypatch.setattr(shrinker, "_SECONDS", 0.001)
+    with pytest.raises(subprocess.TimeoutExpired):
+        shrinker.shrink(deck(), 10)
