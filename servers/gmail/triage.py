@@ -177,10 +177,13 @@ def service(mail: Mail) -> str | None:
 def mentions_any(mail: Mail, category: str, phrases: tuple[str, ...] | None = None) -> bool:
     """Whether the subject or body uses a category's words (or the phrases given)."""
     wanted = KEYWORDS.get(category, ()) if phrases is None else phrases
-    whole = f"{mail.subject}\n{mail.body}"
-    # A blank filler can split a word or stand in for a space, so both readings are checked.
-    return any(_has(re.sub(r"\s+", " ", fold(whole, blank).lower().replace("’", "'")), wanted)
-               for blank in ("", " "))
+    # A blank filler (marked \x00) may split a word or stand for a space, each one on its own.
+    text = fold(f"{mail.subject}\n{mail.body}", "\x00").lower().replace("’", "'")
+    for phrase in wanted:
+        words = r"[\s\x00]+".join(r"\x00*".join(map(re.escape, word)) for word in phrase.lower().split())
+        if words and re.search(rf"(?<![a-z0-9]){words}(?![a-z0-9])", text):
+            return True
+    return False
 
 
 def classify(mail: Mail, rules: Rules | None = None) -> str:
