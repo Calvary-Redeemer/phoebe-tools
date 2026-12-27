@@ -71,6 +71,10 @@ def proposal_post(code: str, manifest: dict, changes: list[dict]) -> list[str]:
         slides = manifest["slides"]
         pages = f", {slides['pages']} pages" if slides.get("pages") else ""
         lines.append(f"Slides: <https://drive.google.com/file/d/{slides['id']}/view|{_safe(slides['name'])}>{pages}")
+        if slides.get("source_sha256"):
+            sizes = [f"{max(1, round(slides[k] / 1_000_000))} MB" for k in ("original_bytes", "bytes")]
+            note = " Its pictures were recompressed, so check they still look right." if slides.get("recompressed") else ""
+            lines.append(f"Too big for ChurchCo at {sizes[0]}, so I'll upload a {sizes[1]} copy.{note}")
     if "heading" in fields:
         lines.append(f"Heading: {_safe(fields['heading']['new'])}")
     if "questions" in fields:

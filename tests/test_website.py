@@ -221,7 +221,7 @@ def test_an_oversized_slides_file_is_reported_without_downloading_it(state):
     class Drive:
         def files(self):
             return [{"id": "s", "name": f"{sunday.isoformat()} slides.pdf",
-                     "size": str(website.MAX_SLIDES_BYTES + 1)}]
+                     "size": str(website.MAX_SOURCE_BYTES + 1)}]
 
         def download(self, record):
             raise AssertionError("an oversized file must not be downloaded")
@@ -232,7 +232,7 @@ def test_an_oversized_slides_file_is_reported_without_downloading_it(state):
 
     manifest = worker.fetch(Drive(), Site(), datetime.now(timezone.utc))
     assert manifest["slides"] is None and manifest["refused"] == ["slides"]
-    assert "is 151 MB, over ChurchCo's 150 MB limit" in manifest["problems"][0]
+    assert "is 401 MB, more than the 400 MB I can shrink" in manifest["problems"][0]
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])

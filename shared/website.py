@@ -30,6 +30,8 @@ ZONE = ZoneInfo("America/Denver")
 PAGE_TITLE = "Sermon Application Questions"
 MAX_QUESTIONS, MAX_QUESTION_LENGTH = 12, 700
 MAX_SLIDES_BYTES = 150 * 1024 * 1024    # ChurchCo's upload box refuses a larger PDF
+SHRINK_OVER_BYTES = 150_000_000         # a copy is shrunk above this, in case "150 MB" means decimal
+MAX_SOURCE_BYTES = 400 * 1024 * 1024    # the largest original to shrink: the container has 1.5 GB
 # 2026-12-13, or the US order: 12-13-26, 12/13/2026, 12.13.26. Both separators must match, so
 # a verse reference such as 11.1-16 isn't read as a date.
 _DATE = re.compile(r"(?<!\d)(?<!\d[-._/])(?:(\d{4})([-._/])(\d{1,2})\2(\d{1,2})"
