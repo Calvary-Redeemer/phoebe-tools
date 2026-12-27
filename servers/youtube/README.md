@@ -30,4 +30,7 @@ with no credentials in its environment, a memory cap and a time limit (`slides.p
 usable slides it falls back to a plain title card, and the post says why. Slides that arrive
 after the post bring one new post, which replaces the earlier one.
 
+The post's last line is `MEDIA:<path>`, which Hermes turns into an upload of the exact PNG that a ✅
+would publish. It needs the Slack bot permission `files:write`.
+
 Optional: `phoebe-state/youtube/background.png` behind the plain card's text.

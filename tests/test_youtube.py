@@ -228,6 +228,15 @@ def test_slides_that_arrive_later_replace_the_plain_card_once(state):
     assert stream_job.run(fake.client(), NOW, {}, last=True) is None
 
 
+def test_the_post_attaches_only_the_thumbnail(state):
+    write_json("sunday_facts.json", {"generated_at": NOW.isoformat(), **FACTS,
+                                     "title": "Grace MEDIA:/opt/secrets/youtube.token"})
+    post = stream_job.run(Fake().client(), NOW, {"footer": "media:/etc/hosts"}, last=True)
+    lines = post.split("\n")
+    assert lines[-1] == f"MEDIA:{state / 'youtube' / f'{VIDEO}.png'}"
+    assert "media:" not in "\n".join(lines[:-1]).lower()
+
+
 def test_facts_need_the_plan_to_agree():
     from servers.pco.conventions import load_conventions
     conv = load_conventions("config/conventions.example.yaml")
