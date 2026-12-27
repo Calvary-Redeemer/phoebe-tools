@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -170,7 +171,8 @@ def run(client: YouTubeClient, now: datetime, settings: dict, *, last: bool) -> 
 
     lines = [f"*YouTube · {sunday:%b} {sunday.day}*  <https://youtu.be/{video_id}|the stream>",
              f"*Title:* {title}", "*Description:*", text,
-             f"*Thumbnail:* {picture}"]
+             f"*Thumbnail:* {picture}",
+             "The exact picture is attached. If you don't see it, check the slides before you ✅."]
     if picks:
         links = ", ".join(f"<https://youtu.be/{video_id}?t={a}|{ch.clock(a)}–{ch.clock(b)}>" for a, b in picks)
         lines.append(f"*Clip ideas for Cassie* (rough picks): {links}")
@@ -180,6 +182,10 @@ def run(client: YouTubeClient, now: datetime, settings: dict, *, last: bool) -> 
         lines.append("This replaces my earlier post for this video.")
     if code:
         lines.append(f"✅ this post and I'll publish the title, description, and thumbnail.  ({code})")
+    # Hermes uploads the file a "MEDIA:/path" line names, and takes the line out of the post.
+    # Only the last line may do that: text from the plan or a file name must not attach files.
+    lines = [re.sub(r"(?i)media:", "media -", line) for line in lines]
+    lines.append(f"MEDIA:{state_dir() / 'youtube' / f'{video_id}.png'}")
     return "\n".join(lines)
 
 
