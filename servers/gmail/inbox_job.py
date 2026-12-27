@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,8 +22,9 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from servers.gmail.client import GmailClient
-from servers.gmail.triage import CATEGORIES, Rules, classify, read_message
-from shared import inbox_report
+from servers.gmail.triage import CATEGORIES, QUIET, Rules, classify, read_message
+from servers.gmail.summarize import summarize
+from shared import inbox_feed, inbox_report
 
 GROUP = ("info@redeemercolorado.com", "info@redeemer.faith")
 FIRST_RUN_DAYS = 2
@@ -82,7 +84,28 @@ def save_seen(state: Path, ids: list[str]) -> None:
     os.replace(part, path)
 
 
-def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | None = None) -> str | None:
+# Hermes may stop a script after two minutes. Mail past this budget is listed by subject.
+SUMMARY_SECONDS = 60
+
+
+def feed_items(mails: list[tuple[str, Any]], settings: dict[str, Any]) -> list[inbox_feed.Item]:
+    """Summarize, on the NAS, only mail that will get a line and isn't sensitive."""
+    items, started = [], time.monotonic()
+    for category, mail in mails:
+        summary = None
+        if (mail and category not in QUIET and not inbox_feed.sensitive_kind(category, mail)
+                and time.monotonic() - started < SUMMARY_SECONDS):
+            summary = summarize(mail.subject, mail.body, model=str(settings["summary_model"]),
+                                url=str(settings.get("model_url") or "http://ollama:11434"),
+                                voicemail=category == "voicemail")
+        items.append(inbox_feed.Item(category, mail, summary))
+    return items
+
+
+def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | None = None,
+        webhook: str = "") -> str | None:
+    """With a webhook and a model set, the summary is sent there and nothing is returned,
+    so Hermes (and the hosted model behind it) never sees it."""
     settings = load_settings(state)
     rules = rules_from(settings)
     addresses = [str(a) for a in settings.get("addresses") or GROUP]
@@ -90,18 +113,26 @@ def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | N
     days = counts_days or (FIRST_RUN_DAYS if seen is None else LOOK_BACK_DAYS)
     known = set(seen or [])
     new = [i for i in client.list_ids(query(addresses, days)) if i not in known]
-    found = []
+    found, mails = [], []
     for message_id in reversed(new):              # oldest first
         raw = client.message(message_id)          # a failed read stops the run; it is tried again
         try:
             mail = read_message(raw)
             found.append((classify(mail, rules), mail.message_id, mail.arrived))
+            mails.append((found[-1][0], mail))
         except Exception:                          # one odd message must not block all the others
             found.append(("look", "", None))
+            mails.append(("look", None))
     if counts_days:
         return inbox_report.counts(found)
     mentions = {str(k): str(v) for k, v in (settings.get("mentions") or {}).items()}
-    text = inbox_report.post(found, now, mentions, str(settings.get("open_as") or "").strip())
+    if webhook and settings.get("summary_model"):
+        feed = inbox_feed.post(feed_items(mails, settings), now, mentions)
+        if feed:
+            inbox_feed.send(webhook, feed)        # raises, so unsent mail is tried again
+        text = None
+    else:
+        text = inbox_report.post(found, now, mentions, str(settings.get("open_as") or "").strip())
     save_seen(state, (seen or []) + list(reversed(new)))
     return text
 
@@ -115,7 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         client = GmailClient.from_env()
         now = datetime.now(ZoneInfo("America/Denver"))
-        text = run(client, state, now, counts_days=max(1, args.days) if args.counts else None)
+        text = run(client, state, now, counts_days=max(1, args.days) if args.counts else None,
+                   webhook=inbox_feed.webhook(os.environ.get("INBOX_WEBHOOK_FILE")))
     except Exception as exc:
         # Only our own messages are printed: another error's text could quote a message.
         from servers.gmail.client import GmailError

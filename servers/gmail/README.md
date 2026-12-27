@@ -24,4 +24,16 @@ senders:                       # an address or domain that always means this cat
 Trial run with numbers only, remembering nothing:
 `python -m servers.gmail.inbox_job --counts --days 30`
 
+### Summaries (off until both are set up)
+
+With `summary_model` in inbox.yaml and a webhook in `/opt/secrets/inbox_webhook`, the job
+instead posts who wants what, straight to that channel, and prints nothing:
+
+- A local model (Ollama on the NAS) reads each body and gives a topic and an action. It has no
+  tools. Names and numbers come from the email by plain code.
+- Pastoral, money-help and leadership mail shows the sender and the kind only.
+- **Keep Phoebe out of that channel.** A reply or @mention under a post she can see hands it to
+  the hosted model.
+- `python tests/eval_summaries.py MODEL` tries a model on made-up mail.
+
 Replies (Phase 2) are not built: they need `gmail.modify` and the ✅ gate.

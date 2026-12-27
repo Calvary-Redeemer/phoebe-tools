@@ -49,7 +49,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
     "pastoral": ("passed away", "funeral", "memorial service", "died", "death of", "hospice",
                  "hospital", "cancer", "surgery", "miscarriage", "suicide", "suicidal", "crisis",
                  "grieving", "grief", "divorce", "abuse", "counseling", "counselling",
-                 "please pray", "prayer request", "need to talk", "talk with a pastor",
+                 "please pray", "prayer request", "marriage", "depression", "addiction", "relapse", "overdose", "need to talk", "talk with a pastor",
                  "speak with a pastor", "speak to a pastor"),
     "help": ("financial assistance", "financial help", "help with rent", "help with my rent",
              "pay my rent", "eviction", "utility bill", "shut off", "gas money", "bus ticket",
@@ -98,6 +98,7 @@ class Mail:
     claimed: str = ""    # who the message says it is from; never Reply-To
     automated: bool = False
     arrived: datetime | None = None    # when Gmail received it; the sender can't set it
+    name: str = ""       # the sender's display name, as they wrote it
 
 
 def _decode(data: str) -> str:
@@ -140,7 +141,9 @@ def read_message(raw: dict[str, Any]) -> Mail:
                  or bool(MACHINE.search(claimed.partition("@")[0])))
     stamp = str(raw.get("internalDate", ""))
     arrived = datetime.fromtimestamp(int(stamp) / 1000, timezone.utc) if stamp.isdigit() else None
-    return Mail(claimed=claimed, automated=automated, arrived=arrived, sender=parseaddr(sender)[1].lower(), subject=headers.get("subject", ""),
+    shown = parseaddr(headers.get("from", ""))[0]
+    shown = re.sub(r"^'?(.*?)'? via .*$", r"\1", shown)          # "'Jane' via Administrative"
+    return Mail(name=shown, claimed=claimed, automated=automated, arrived=arrived, sender=parseaddr(sender)[1].lower(), subject=headers.get("subject", ""),
                 body=body[:MAX_BODY], labels=frozenset(raw.get("labelIds") or []),
                 attachments=tuple(attachments), message_id=headers.get("message-id", "").strip(" <>"))
 
@@ -167,6 +170,12 @@ def service(mail: Mail) -> str | None:
     """The service a message says it is from. The info@ group rewrites these senders, so Google
     can't vouch for them: the post says "looks like", and this only ever changes a label."""
     return next((name for domain, name in SERVICES.items() if _from(mail.claimed, (domain,))), None)
+
+
+def mentions_any(mail: Mail, category: str, phrases: tuple[str, ...] | None = None) -> bool:
+    """Whether the subject or body uses a category's words (or the phrases given)."""
+    text = re.sub(r"\s+", " ", f"{mail.subject}\n{mail.body}".lower().replace("’", "'"))
+    return _has(text, KEYWORDS.get(category, ()) if phrases is None else phrases)
 
 
 def classify(mail: Mail, rules: Rules | None = None) -> str:
