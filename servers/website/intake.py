@@ -108,7 +108,8 @@ def results(now: datetime) -> list[str]:
         else:
             lines.append(f"*Done* ({code}{by}): the website now has new content for {names}.")
         if approved:
-            approvals.finish(approved, {"applied": made, "skipped": [], "problems": result.get("problems") or []}, now)
+            approvals.finish(approved, {"applied": made, "skipped": [], "problems": result.get("problems") or [],
+                                        "upload_failed": bool(result.get("upload_failed"))}, now)
         website.write_file(marker, {"at": now.isoformat(timespec="seconds")})
         if code == "canary":                      # the next failed check is news again
             marker.unlink()
@@ -132,6 +133,20 @@ def _already(changes: list[dict], now: datetime) -> bool:
     return False
 
 
+def _upload_failed(changes: list[dict]) -> list[dict]:
+    """The slides changes whose file already failed to upload. A replaced file is a new change."""
+    def key(change):
+        return change.get("field"), change.get("new"), change.get("file_id")
+
+    failed = set()
+    for path in (website.state_dir() / "approvals" / "done").glob("P-*.json"):
+        proposal = website.read_file(path) or {}
+        if (proposal.get("done") or {}).get("upload_failed"):
+            made = {key(c) for c in proposal["done"].get("applied") or []}
+            failed |= {key(c) for c in proposal.get("changes") or [] if c.get("field", "").startswith("slides")} - made
+    return [c for c in changes if key(c) in failed]
+
+
 def intake(now: datetime, config: approvals.Config, remind: bool = False) -> list[str]:
     if not config.allows(website.KIND):
         return []
@@ -145,6 +160,11 @@ def intake(now: datetime, config: approvals.Config, remind: bool = False) -> lis
     if remind and now - checked > timedelta(hours=2):
         return [f"⚠️ Website: I haven't been able to look in the folder since {checked.astimezone(website.ZONE):%a %H:%M}."]
     changes, problems = build_changes(manifest, heading)
+    failed = _upload_failed(changes)
+    if failed:
+        changes = [c for c in changes if c not in failed]
+        problems.append(f"{manifest['slides']['name']} didn't upload, so I won't offer it again. "
+                        "Put a new export in the folder to try again.")
     lines: list[str] = []
     stale = approvals.withdraw(website.KIND, changes, now)
     if stale and not changes:

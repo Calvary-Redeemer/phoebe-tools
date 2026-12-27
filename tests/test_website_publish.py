@@ -287,6 +287,14 @@ def test_a_retry_after_a_failed_save_does_not_upload_again(state, fake, run, fol
     assert fake.files[fake.pages["sunday"]] == PDF and fake.pages["sunday"] == fake.pages["sermons"]
 
 
+def test_a_refused_upload_is_said_at_once_and_marked(state, fake, run, folder):
+    fake.broken = {"too-large"}
+    approve(state, slides_only(fake, "P-AAAA"))
+    [result] = run()
+    assert result["upload_failed"] and fake.saves == [] and fake.uploads == 0
+    assert "ChurchCo refused the slides file: File is larger than 150 MB." in result["problems"][0]
+
+
 def test_two_names_for_one_page_save_it_once(state, fake, run, folder):
     class OnePage(dict):                       # as in the test-page run: sunday and sermons are one page
         def __setitem__(self, key, value):

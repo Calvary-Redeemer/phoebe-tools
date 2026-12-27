@@ -231,6 +231,23 @@ class Site:
             return False
         return True
 
+    def _sent(self, name: str, timeout: float) -> bool:
+        """Wait after handing over a file. True if it selected itself; raises if ChurchCo refused it."""
+        try:
+            outcome = self.page.wait_for_function(
+                """name => {
+                    if ([...document.querySelectorAll('input[placeholder="https://google.com"]')]
+                        .some(i => i.value.endsWith(name))) return 'chosen';
+                    const panels = [...document.querySelectorAll('[id^="headlessui-dialog-panel"]')];
+                    const refused = panels.map(p => p.innerText.match(/File is larger than [^\\n]*/)).find(Boolean);
+                    return refused ? refused[0] : false;
+                }""", arg=name, timeout=timeout).json_value()
+        except Exception:
+            return False
+        if outcome != "chosen":
+            raise LayoutChanged(f"ChurchCo refused the slides file: {outcome.strip().rstrip('.')}.")
+        return True
+
     def _choose_from_library(self, dialog, box, path: Path, digest: str) -> str | None:
         """Choose a library file with this name AND these exact bytes. None if there isn't one.
         Leaves the media window closed either way."""
@@ -264,7 +281,7 @@ class Site:
             _one(picker.locator('input[type="file"]'), "upload box").set_input_files(path)
             # Allow a big file time to finish sending before touching the window again.
             sending = path.stat().st_size // 200
-            if self._chosen(path.name, 8_000 + sending):          # some uploads select themselves
+            if self._sent(path.name, 8_000 + sending):            # some uploads select themselves
                 url = box.input_value()
                 if self.file_hash(url) != digest:
                     raise LayoutChanged("The upload selected a different file from the one I sent.")

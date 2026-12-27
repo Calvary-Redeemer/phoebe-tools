@@ -89,8 +89,9 @@ def fetch(drive, site: Site, now: datetime) -> dict:
         size = max(int(record.get("size") or 0), len(data or b""))
         if size > limit:
             manifest["refused"].append("slides")
-            problems.append(f"{record['name']} is {-(-size // 1048576)} MB, over the {limit // 1048576} MB limit, "
-                            "so last week's slides stay on the site.")
+            problems.append(f"{record['name']} is {-(-size // 1048576)} MB, over ChurchCo's {limit // 1048576} MB limit, "
+                            "so last week's slides stay on the site. A smaller export (Canva: PDF Standard) "
+                            "in its place will be picked up.")
         elif not data.startswith(b"%PDF"):
             manifest["refused"].append("slides")
             problems.append(f"{record['name']} isn't a PDF, so last week's slides stay on the site.")
@@ -252,7 +253,11 @@ def publish(proposal: dict, open_site, now: datetime, make_drive) -> dict:
                     website.write_file(out, result)
                     continue
                 if url is None:
-                    url = site.upload_and_link(pdf)
+                    try:
+                        url = site.upload_and_link(pdf)
+                    except LayoutChanged:
+                        result["upload_failed"] = True      # intake won't offer this file again
+                        raise
                 else:
                     site.set_slides(url)
                 site.save()

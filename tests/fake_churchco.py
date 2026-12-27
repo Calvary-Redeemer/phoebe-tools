@@ -31,7 +31,7 @@ class FakeSite:
         self.uploads = 0
         self.signed_in, self.password = True, "pw"
         self.upload_selects = True          # False: the upload only lands in the library
-        self.broken: set[str] = set()       # "button", "save-ignored", "two-buttons"
+        self.broken: set[str] = set()       # "button", "save-ignored", "two-buttons", "too-large"
 
     def route(self, context):
         context.route("**/*", self._serve)
@@ -141,6 +141,7 @@ function picker(box){
     search.oninput=()=>setTimeout(draw,150);draw()}
   lib.onclick=show;show();
   up.onclick=()=>{area.innerHTML='<input type=file>';area.firstChild.onchange=async(e)=>{const f=e.target.files[0];
+    if(S.broken.includes('too-large')){area.innerHTML='<p>x.pdf - 175 MB</p><p>File is larger than 150 MB</p>';return}
     const data=btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer())));
     const {url}=await (await fetch('/api/upload',{method:'POST',body:JSON.stringify({name:f.name,data})})).json();
     S.library.push(url);if(S.selects){box.value=url;d.remove()}else area.innerHTML='uploaded'}};}
