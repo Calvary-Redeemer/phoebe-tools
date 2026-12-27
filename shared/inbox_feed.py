@@ -17,11 +17,12 @@ from datetime import datetime
 from pathlib import Path
 
 from servers.gmail.summarize import Summary
-from servers.gmail.triage import QUIET, Mail, mentions_any
+from servers.gmail.triage import CATEGORIES, KEYWORDS, QUIET, Mail, Rules, mentions_any
 from shared.inbox_report import NO_ACTION, when
 from shared.safe_text import plain, scrub
 
 MAX_LINES = 20
+NEVER_IGNORE = ("account", "bill", "government", "contact_form", "voicemail", "building")
 # Said instead of the model's words, and instead of the subject, so no detail gets through.
 SENSITIVE = {
     "pastoral": ("a possible pastoral need", "*Can a pastor or elder follow up?*"),
@@ -29,7 +30,7 @@ SENSITIVE = {
     "leadership": ("a legal or leadership matter", "*Can an elder follow up?*"),
 }
 ASKS = {"reply": "*Can someone write back?*", "call_back": "*Can someone call back?*",
-        "pay": "*Someone needs to pay this.*", "check": "Someone should take a look.",
+        "pay": "*Looks like a bill. Check the sender before paying.*", "check": "Someone should take a look.",
         "none": "No reply needed."}
 # Asking for money or a password is how scams read. A flag, not a verdict.
 SCAM = ("gift card", "gift cards", "wire transfer", "routing number", "new account", "bank account",
@@ -52,16 +53,17 @@ def caller(mail: Mail) -> str:
     return "({}) {}-{}".format(*found.groups()[-3:]) if found else ""
 
 
-def sensitive_kind(category: str, mail: Mail) -> str | None:
-    """A voicemail can be sensitive too: its transcript is checked for the same words."""
+def sensitive_kind(category: str, mail: Mail | None, rules: Rules = Rules()) -> str | None:
+    """By category, or by the same words (the built-in ones and inbox.yaml's) anywhere in the mail."""
     if category in SENSITIVE:
         return category
-    if category == "voicemail":
-        return next((kind for kind in SENSITIVE if mentions_any(mail, kind)), None)
-    return None
+    if mail is None:
+        return None
+    return next((kind for kind in SENSITIVE
+                 if mentions_any(mail, kind, KEYWORDS[kind] + tuple(rules.keywords.get(kind, ())))), None)
 
 
-def line(item: Item, now: datetime, mentions: dict[str, str]) -> str:
+def line(item: Item, now: datetime, mentions: dict[str, str], rules: Rules = Rules()) -> str:
     mail = item.mail
     if mail is None:
         return "• An email couldn't be read. Please look in info@."
@@ -73,7 +75,7 @@ def line(item: Item, now: datetime, mentions: dict[str, str]) -> str:
     stamp = when(mail.arrived, now).replace(", arrived ", "")
     who += f" ({stamp})" if stamp else ""
 
-    kind = sensitive_kind(item.category, mail)
+    kind = sensitive_kind(item.category, mail, rules)
     if kind:
         topic, ask = SENSITIVE[kind]
     else:
@@ -85,6 +87,11 @@ def line(item: Item, now: datetime, mentions: dict[str, str]) -> str:
             subject = plain(mail.subject, 60)
             topic = f"subject “{subject}”" if subject else "couldn't summarize it"
         action = summary.action if summary else "check"
+        # The model read a stranger's words, so it can't order a payment or wave serious mail off.
+        if action == "pay" and item.category != "bill":
+            action = "check"
+        if action == "none" and item.category in NEVER_IGNORE:
+            action = "check"
         if item.category == "voicemail" and action in ("reply", "check"):
             action = "call_back"
         ask = ASKS[action]
@@ -95,15 +102,23 @@ def line(item: Item, now: datetime, mentions: dict[str, str]) -> str:
     return f"{text} {tag}" if tag else text
 
 
-def post(items: list[Item], now: datetime, mentions: dict[str, str]) -> str | None:
+def post(items: list[Item], now: datetime, mentions: dict[str, str], rules: Rules = Rules()) -> str | None:
     listed = [item for item in items if item.category not in QUIET]
     if not listed:
         return None
-    listed.sort(key=lambda item: item.category not in SENSITIVE)     # urgent ones first
+    listed.sort(key=lambda item: not sensitive_kind(item.category, item.mail, rules))     # urgent ones first
     lines = [f"*info@ · {now:%a %b} {now.day}, {now:%-I:%M %p}*"]
-    lines += [line(item, now, mentions) for item in listed[:MAX_LINES]]
-    if len(listed) > MAX_LINES:
-        lines.append(f"• and {len(listed) - MAX_LINES} more in info@")
+    lines += [line(item, now, mentions, rules) for item in listed[:MAX_LINES]]
+    # Mail past the cap is still named by kind and still tags people, so a flood can't bury it.
+    hidden = [sensitive_kind(i.category, i.mail, rules) or i.category for i in listed[MAX_LINES:]]
+    if hidden:
+        shown = "\n".join(lines)
+        kinds = []
+        for kind in dict.fromkeys(hidden):
+            text = f"{hidden.count(kind)} {CATEGORIES[kind]}"
+            tag = mentions.get(kind)
+            kinds.append(f"{text} {tag}" if tag and tag not in shown else text)
+        lines.append(f"• and {len(hidden)} more in info@: {'; '.join(kinds)}")
     quiet = [f"{n} {label}" for n, label in
              ((sum(1 for item in items if item.category in kinds), label) for label, kinds in NO_ACTION) if n]
     if quiet:

@@ -10,15 +10,22 @@ import re
 import unicodedata
 
 ALLOWED = " ,.'’&()-?"
-_LINK = re.compile(r"(?i)\b(?:https?|www)\b\S*|\b[\w-]+\.(?:com|org|net|io|co|us|info|biz|ly|me|ru|xyz)\b\S*")
 # Spaced out, odd-cased or with a full-width colon. Used on a whole post as a last check.
 _MEDIA = re.compile(r"(?i)m[\W_]*e[\W_]*d[\W_]*i[\W_]*a(\s*)[:︓﹕：]")
 
 
+def fold(text: str) -> str:
+    """NFKC, without invisible characters (zero-width and the like) that split words."""
+    text = unicodedata.normalize("NFKC", str(text))
+    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+
+
 def plain(text: str, limit: int) -> str:
-    text = " ".join(unicodedata.normalize("NFKC", str(text)).split())
-    text = _LINK.sub(" ", text)
+    text = " ".join(fold(text).split())
     text = "".join(c for c in text if c.isalnum() or c in ALLOWED)
+    text = re.sub(r"(?i)\b(?:https?|www)\S*", " ", text)
+    # Done after filtering, so nothing can rejoin: without "x.y" there is no link to click.
+    text = re.sub(r"(?<=\w)\.+(?=\w)", " ", text)
     text = " ".join(text.split()).strip(" .,-")
     if len(text) > limit:
         text = text[:limit].rsplit(" ", 1)[0]

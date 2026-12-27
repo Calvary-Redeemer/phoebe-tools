@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from email.utils import parseaddr
 from typing import Any
 
+from shared.safe_text import fold
+
 # name -> heading in the post, in the order the post lists them.
 CATEGORIES = {
     "pastoral": "Pastoral, please read soon",
@@ -174,7 +176,7 @@ def service(mail: Mail) -> str | None:
 
 def mentions_any(mail: Mail, category: str, phrases: tuple[str, ...] | None = None) -> bool:
     """Whether the subject or body uses a category's words (or the phrases given)."""
-    text = re.sub(r"\s+", " ", f"{mail.subject}\n{mail.body}".lower().replace("’", "'"))
+    text = re.sub(r"\s+", " ", fold(f"{mail.subject}\n{mail.body}").lower().replace("’", "'"))
     return _has(text, KEYWORDS.get(category, ()) if phrases is None else phrases)
 
 

@@ -24,3 +24,10 @@ def test_ordinary_words_survive():
 @pytest.mark.parametrize("text", ["MEDIA:/x", "Media :/x", "m e d i a: /x", "MEDIA：/x", "social media: hi"])
 def test_a_finished_post_is_checked_once_more(text):
     assert "media:" not in scrub(text).lower().replace(" ", "").replace("：", ":")
+
+
+@pytest.mark.parametrize("text", ["evil.:com", "evil.<>com", "evil.\u200bcom", "evil..xyz", "pay.evil.top/now"])
+def test_filtering_cannot_put_a_link_together(text):
+    import re
+    assert not re.search(r"\w\.\w", plain(text, 90))
+    assert not re.search(r"\w\.\w", clean_topic(text, text))

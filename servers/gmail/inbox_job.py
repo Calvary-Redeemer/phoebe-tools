@@ -88,12 +88,13 @@ def save_seen(state: Path, ids: list[str]) -> None:
 SUMMARY_SECONDS = 60
 
 
-def feed_items(mails: list[tuple[str, Any]], settings: dict[str, Any]) -> list[inbox_feed.Item]:
+def feed_items(mails: list[tuple[str, Any]], settings: dict[str, Any],
+               rules: Rules) -> list[inbox_feed.Item]:
     """Summarize, on the NAS, only mail that will get a line and isn't sensitive."""
     items, started = [], time.monotonic()
     for category, mail in mails:
         summary = None
-        if (mail and category not in QUIET and not inbox_feed.sensitive_kind(category, mail)
+        if (mail and category not in QUIET and not inbox_feed.sensitive_kind(category, mail, rules)
                 and time.monotonic() - started < SUMMARY_SECONDS):
             summary = summarize(mail.subject, mail.body, model=str(settings["summary_model"]),
                                 url=str(settings.get("model_url") or "http://ollama:11434"),
@@ -127,7 +128,7 @@ def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | N
         return inbox_report.counts(found)
     mentions = {str(k): str(v) for k, v in (settings.get("mentions") or {}).items()}
     if webhook and settings.get("summary_model"):
-        feed = inbox_feed.post(feed_items(mails, settings), now, mentions)
+        feed = inbox_feed.post(feed_items(mails, settings, rules), now, mentions, rules)
         if feed:
             inbox_feed.send(webhook, feed)        # raises, so unsent mail is tried again
         text = None

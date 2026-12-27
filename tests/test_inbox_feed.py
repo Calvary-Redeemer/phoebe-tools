@@ -1,5 +1,5 @@
 from servers.gmail import inbox_job, summarize as model
-from servers.gmail.triage import classify, read_message
+from servers.gmail.triage import Rules, classify, read_message
 from shared import inbox_feed
 from tests.test_inbox import NOW, client, raw
 
@@ -83,3 +83,28 @@ def test_only_a_slack_webhook_is_accepted(tmp_path):
     assert inbox_feed.webhook(path) == "" and inbox_feed.webhook(None) == ""
     path.write_text(HOOK + "\n")
     assert inbox_feed.webhook(path) == HOOK
+
+
+def test_a_flood_cannot_bury_a_pastoral_need_or_its_tag():
+    items = [item(mid=f"{i}@x.co") for i in range(25)]
+    items += [item("pastoral", None, mid=f"p{i}@x.co") for i in range(22)]
+    text = inbox_feed.post(items, NOW, {"pastoral": "<@U1>", "look": "<@U2>"})
+    assert text.splitlines()[1].count("pastoral") == 1 and "2 Pastoral" in text and "25 " in text and "<@U2>" in text
+
+
+def test_configured_words_hide_the_subject_too():
+    rules = Rules(keywords={"pastoral": ("chemo",)})
+    one = item(subject="Chemo starts Monday", body="chemo", summary=model.Summary("chemo dates", "none"))
+    text = inbox_feed.post([one], NOW, {}, rules)
+    assert "pastoral need" in text and "chemo" not in text.lower()
+
+
+def test_the_model_cannot_order_a_payment_or_wave_off_a_government_notice():
+    pay = inbox_feed.post([item(summary=model.Summary("an invoice", "pay"))], NOW, {})
+    ignore = inbox_feed.post([item("government", model.Summary("a filing", "none"))], NOW, {})
+    assert "bill" not in pay and "take a look" in pay and "take a look" in ignore
+
+
+def test_an_invisible_character_does_not_hide_a_scam_word():
+    text = inbox_feed.post([item(body="Please buy gift\u200b cards")], NOW, {})
+    assert "may be a scam" in text

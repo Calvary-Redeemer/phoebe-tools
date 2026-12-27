@@ -12,7 +12,7 @@ import re
 import urllib.request
 from dataclasses import dataclass
 
-from shared.safe_text import plain
+from shared.safe_text import fold, plain
 
 ACTIONS = ("reply", "call_back", "pay", "check", "none")
 MAX_INPUT = 4000
@@ -43,7 +43,7 @@ class Summary:
 
 def clean_topic(topic: str, source: str) -> str:
     """Plain words only. Empty if it holds a link, an address or a number the email didn't have."""
-    text = " ".join(str(topic).split())
+    text = " ".join(fold(topic).split())
     if "@" in text or re.search(r"(?i)https?|www\.|\.(com|org|net|io|ly|ru|xyz)\b", text):
         return ""
     if any(number not in source for number in re.findall(r"\d+", text)):
