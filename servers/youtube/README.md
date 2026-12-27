@@ -24,4 +24,10 @@ approvals:
     youtube_video: true
 ```
 
-Optional: `phoebe-state/youtube/background.png` behind the thumbnail's text.
+The thumbnail is page one of that Sunday's slides, read from the copy the website job (Job H)
+saved in `phoebe-state/website/inbox/`; it needs no Drive key. It is drawn in a separate process
+with no credentials in its environment, a memory cap and a time limit (`slides.py`). Without
+usable slides it falls back to a plain title card, and the post says why. Slides that arrive
+after the post bring one new post, which replaces the earlier one.
+
+Optional: `phoebe-state/youtube/background.png` behind the plain card's text.
