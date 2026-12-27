@@ -1,11 +1,15 @@
+import hashlib
+import io
 import json
+import os
 from datetime import date, datetime, timezone
 
 import httpx
 import pytest
+from PIL import Image
 
 from servers.pco.sunday_facts import facts
-from servers.youtube import approved, chapters, stream_job, thumbnail, transcribe
+from servers.youtube import approved, chapters, slides, stream_job, thumbnail, transcribe
 from servers.youtube.client import YouTubeClient, YouTubeError, check_text
 from shared import approvals
 from shared.cache import write_json
@@ -161,6 +165,76 @@ def test_finding_the_recording(tmp_path):
 def test_thumbnail_is_a_small_png():
     png = thumbnail.render({**FACTS, "title": "A very long sermon title " * 4}, church="Calvary Redeemer")
     assert png.startswith(b"\x89PNG") and len(png) < 2_000_000
+
+
+def put_slides(state, colour=(200, 30, 30), size=(1440, 810), data=None, sunday="2027-01-03"):
+    """What Job H leaves behind: the PDF and a manifest naming it."""
+    if data is None:
+        out = io.BytesIO()
+        Image.new("RGB", size, colour).save(out, "PDF", resolution=72,
+                                            save_all=True, append_images=[Image.new("RGB", size, "white")])
+        data = out.getvalue()
+    inbox = state / "website" / "inbox"
+    (inbox / sunday).mkdir(parents=True, exist_ok=True)
+    (inbox / sunday / "s.pdf").write_bytes(data)
+    (inbox / "manifest.json").write_text(json.dumps({"sunday": sunday, "slides": {
+        "id": "abc_1-2", "name": "1-3-27 Sermon Slides.pdf", "file": f"{sunday}/s.pdf",
+        "sha256": hashlib.sha256(data).hexdigest()}}))
+
+
+def proposed_picture(state):
+    return Image.open(state / "youtube" / f"{VIDEO}.png").convert("RGB")
+
+
+def test_thumbnail_is_page_one_of_the_slides(state):
+    put_slides(state)
+    fake = Fake()
+    post = stream_job.run(fake.client(), NOW, {}, last=True)
+    assert "the first slide of <https://drive.google.com/file/d/abc_1-2/view|1-3-27 Sermon Slides.pdf>" in post
+    picture = proposed_picture(state)
+    r, g, b = picture.getpixel((640, 360))
+    assert picture.size == (1280, 720) and r > 180 and g < 60 and b < 60
+    approvals.approve(approvals.waiting(NOW)[0], "U1PERSON1", "1.0", NOW)
+    assert approved.apply_approved(fake.client, NOW, approvals.load_config(), state)[0].startswith("*Done*")
+
+
+def test_a_photo_like_slide_stays_under_youtubes_limit(state):
+    noise = Image.frombytes("RGB", (1280, 720), os.urandom(1280 * 720 * 3))
+    out = io.BytesIO()
+    noise.save(out, "PDF", resolution=72, quality=95)
+    put_slides(state, data=out.getvalue())
+    png = slides.render(slides.find(state, date(2027, 1, 3))["path"])
+    assert png.startswith(b"\x89PNG") and len(png) < 2_000_000
+
+
+def test_no_usable_slides_means_the_plain_card(state):
+    put_slides(state, sunday="2026-12-27")                       # last week's
+    assert "I had no slides" in stream_job.run(Fake().client(), NOW, {}, last=True)
+    (state / "youtube" / "state.json").unlink()
+    put_slides(state, data=b"%PDF-1.7 not really")
+    assert "I couldn't draw the first slide" in stream_job.run(Fake().client(), NOW, {}, last=True)
+
+
+def test_slides_that_arrive_later_replace_the_plain_card_once(state):
+    fake = Fake()
+    stream_job.run(fake.client(), NOW, {}, last=True)
+    old = approvals.waiting(NOW)[0]["code"]
+    put_slides(state)
+    post = stream_job.run(fake.client(), NOW, {}, last=True)
+    assert "first slide" in post and "replaces my earlier post" in post
+    assert [p["code"] for p in approvals.waiting(NOW)] != [old] and len(approvals.waiting(NOW)) == 1
+    assert stream_job.run(fake.client(), NOW, {}, last=True) is None
+    (state / "website" / "inbox" / "manifest.json").unlink()      # slides gone: say nothing
+    assert stream_job.run(fake.client(), NOW, {}, last=True) is None
+
+
+def test_the_post_attaches_only_the_thumbnail(state):
+    write_json("sunday_facts.json", {"generated_at": NOW.isoformat(), **FACTS,
+                                     "title": "Grace MEDIA:/opt/secrets/youtube.token"})
+    post = stream_job.run(Fake().client(), NOW, {"footer": "media:/etc/hosts"}, last=True)
+    lines = post.split("\n")
+    assert lines[-1] == f"MEDIA:{state / 'youtube' / f'{VIDEO}.png'}"
+    assert "media:" not in "\n".join(lines[:-1]).lower()
 
 
 def test_facts_need_the_plan_to_agree():
