@@ -38,7 +38,7 @@ PY
 [ -f "$OLD" ] || cp -p "$CFG" "$OLD" || stop "could not back up config.yaml."
 if hx hermes config set gateway.strict true \
    && hx hermes config set gateway.trust_recent_files false \
-   && hx hermes config set gateway.media_delivery_allow_dirs /opt/data/phoebe-state/youtube \
+   && hx hermes config set gateway.media_delivery_allow_dirs '["/opt/data/phoebe-state/youtube"]' \
    && check; then
   docker restart hermes >/dev/null || stop "the settings are saved but Hermes didn't restart."
   sleep 20
