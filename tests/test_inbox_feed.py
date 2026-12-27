@@ -108,3 +108,8 @@ def test_the_model_cannot_order_a_payment_or_wave_off_a_government_notice():
 def test_an_invisible_character_does_not_hide_a_scam_word():
     text = inbox_feed.post([item(body="Please buy gift\u200b cards")], NOW, {})
     assert "may be a scam" in text
+
+
+def test_a_blank_filler_cannot_hide_a_scam_word_either_way():
+    for body in ("buy\u3164bitcoin\u3164now", "gift\u3164cards", "gi\u3164ft cards", "gift\u2800cards"):
+        assert "may be a scam" in inbox_feed.post([item(body=body)], NOW, {}), repr(body)

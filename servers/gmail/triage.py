@@ -176,8 +176,11 @@ def service(mail: Mail) -> str | None:
 
 def mentions_any(mail: Mail, category: str, phrases: tuple[str, ...] | None = None) -> bool:
     """Whether the subject or body uses a category's words (or the phrases given)."""
-    text = re.sub(r"\s+", " ", fold(f"{mail.subject}\n{mail.body}").lower().replace("’", "'"))
-    return _has(text, KEYWORDS.get(category, ()) if phrases is None else phrases)
+    wanted = KEYWORDS.get(category, ()) if phrases is None else phrases
+    whole = f"{mail.subject}\n{mail.body}"
+    # A blank filler can split a word or stand in for a space, so both readings are checked.
+    return any(_has(re.sub(r"\s+", " ", fold(whole, blank).lower().replace("’", "'")), wanted)
+               for blank in ("", " "))
 
 
 def classify(mail: Mail, rules: Rules | None = None) -> str:

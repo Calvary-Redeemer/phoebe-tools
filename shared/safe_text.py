@@ -14,13 +14,16 @@ ALLOWED = " ,.'’&()-?"
 _MEDIA = re.compile(r"(?i)m[\W_]*e[\W_]*d[\W_]*i[\W_]*a(\s*)[:︓﹕：]")
 
 
-# Other characters that show nothing and so can split a word (fillers, joiners, variation selectors).
-_UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0\ufe00-\ufe0f\U000e0000-\U000e0fff]")
+# Other characters that show nothing and so can split a word (joiners, variation selectors).
+_UNSEEN = re.compile("[\u034f\u17b4\u17b5\u180b-\u180f\ufe00-\ufe0f\U000e0000-\U000e0fff]")
+# Blank but as wide as a letter, so they may stand for nothing or for a space. NFKC turns the
+# Hangul fillers U+3164 and U+FFA0 into U+1160.
+_BLANK = re.compile("[\u115f\u1160\u2800]")
 
 
-def fold(text: str) -> str:
-    """NFKC, without invisible characters (zero-width and the like) that split words."""
-    text = unicodedata.normalize("NFKC", str(text))
+def fold(text: str, blank: str = "") -> str:
+    """NFKC, without invisible characters. `blank` is what a blank filler becomes."""
+    text = _BLANK.sub(blank, unicodedata.normalize("NFKC", str(text)))
     return "".join(c for c in text if unicodedata.category(c) != "Cf" and not _UNSEEN.match(c))
 
 
