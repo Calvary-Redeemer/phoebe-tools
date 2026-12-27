@@ -173,6 +173,25 @@ def test_a_failed_publish_is_offered_again_and_a_stale_folder_read_is_said(state
     assert "since" in intake.intake(NOW + timedelta(hours=20), CONFIG, remind=True)[0]
 
 
+def test_a_file_that_failed_to_upload_is_not_offered_again_until_replaced(state):
+    manifest(state, questions=False)
+    intake.intake(NOW, CONFIG)
+    [waiting] = approvals.waiting(NOW)
+    approvals.approve(waiting, "U0PERSON", "1.0", NOW)
+    website.write_file(state / "website" / "outbox" / f"{waiting['code']}.json",
+                       {"code": waiting["code"], "status": "finished", "applied": [], "problems": ["I stopped."],
+                        "upload_failed": True})
+    assert intake.results(NOW)[0].startswith("⚠️ Website (")
+    assert "won't offer it again" in "".join(intake.intake(NOW, CONFIG)) and approvals.waiting(NOW) == []
+    assert intake.intake(NOW, CONFIG) == []
+    manifest(state, questions=False, current_url="https://m/hand.pdf")       # someone edits the page by hand
+    assert intake.intake(NOW, CONFIG) == [] and approvals.waiting(NOW) == []
+    data = website.read_file(state / "website" / "inbox" / "manifest.json")
+    data["slides"]["sha256"] = "b" * 64                                      # a new export
+    website.write_file(state / "website" / "inbox" / "manifest.json", data)
+    assert approvals.waiting(NOW) == [] and intake.intake(NOW, CONFIG)[-1].startswith("✅")
+
+
 def test_a_code_in_file_text_cannot_make_this_post_count_for_that_proposal(state):
     manifest(state, problems=["There is more than one slides file (x (P-7K2D).pdf)."])
     data = website.read_file(state / "website" / "inbox" / "manifest.json")
@@ -213,7 +232,7 @@ def test_an_oversized_slides_file_is_reported_without_downloading_it(state):
 
     manifest = worker.fetch(Drive(), Site(), datetime.now(timezone.utc))
     assert manifest["slides"] is None and manifest["refused"] == ["slides"]
-    assert "is 251 MB, over the 250 MB limit" in manifest["problems"][0]
+    assert "is 151 MB, over ChurchCo's 150 MB limit" in manifest["problems"][0]
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
