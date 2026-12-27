@@ -46,8 +46,6 @@ def build_changes(manifest: dict, heading: dict | None) -> tuple[list[dict], lis
             if old and old != published:
                 change(field, old, f"sha256:{slides['sha256']} {slides['name']}")
                 changes[-1]["file_id"] = slides["id"]
-                if slides.get("source_sha256"):     # shrunk: what the folder must still hold at publish
-                    changes[-1]["source_sha256"] = slides["source_sha256"]
     questions = manifest.get("questions")
     if questions:
         if not heading or heading.get("sunday") != manifest["sunday"] or not heading.get("heading"):

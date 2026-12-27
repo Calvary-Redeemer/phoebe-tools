@@ -86,7 +86,8 @@ def _shrunk_before(record: dict) -> dict | None:
     slides = (website.read_file(box("inbox") / "manifest.json") or {}).get("slides") or {}
     if not record.get("modifiedTime") or not slides.get("source_sha256") or slides.get("id") != record["id"] \
             or slides.get("version") != _version(record) or slides.get("name") != record["name"] \
-            or not (box("inbox") / slides["file"]).is_file():
+            or not (box("inbox") / slides["file"]).is_file() \
+            or hashlib.sha256((box("inbox") / slides["file"]).read_bytes()).hexdigest() != slides.get("sha256"):
         return None
     return slides
 
@@ -194,6 +195,21 @@ def switch_replaced() -> bool:
     return bool(path) and os.path.exists(path) and os.stat(path).st_nlink == 0
 
 
+def _made_from(original: bytes, approved: set[str]) -> bool:
+    """Is the approved file the folder's file, or the copy shrunk from it? The shrink is done
+    again here: the inbox and the proposal are outside this container's control, Drive isn't."""
+    def named(data):
+        return {f"sha256:{hashlib.sha256(data).hexdigest()} "}
+
+    if approved == named(original):
+        return True
+    if len(original) <= website.SHRINK_OVER_BYTES:
+        return False
+    from servers.churchco import shrink
+    smaller = shrink.shrink(original, website.SHRINK_OVER_BYTES)
+    return bool(smaller) and approved == named(smaller[0])
+
+
 def _folder_changed(drive, changes: dict) -> str | None:
     """Why the folder no longer holds what was approved, or None. People approve what the post
     showed and what its Drive link opens; this stops anything else going out."""
@@ -204,10 +220,8 @@ def _folder_changed(drive, changes: dict) -> str | None:
     picked, _ = website.match_files(drive.files(), sunday)
     if slides:
         record = picked["slides"]
-        digest = hashlib.sha256(drive.download(record)).hexdigest() if record else None
-        # A shrunk copy is published under its own hash; the folder still holds the original.
-        if not record or any(c.get("file_id") != record["id"]
-                             or (c.get("source_sha256") or c["new"][7:71]) != digest for c in slides):
+        if not record or any(c.get("file_id") != record["id"] for c in slides) \
+                or not _made_from(drive.download(record), {c["new"][:72] for c in slides}):
             return "the slides file in the folder changed or was removed after the post."
     if "questions" in changes:
         record = picked["questions"]

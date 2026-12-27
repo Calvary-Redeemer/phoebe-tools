@@ -14,6 +14,7 @@ from PIL import Image
 
 # (JPEG quality, longest side in pixels), gentlest first
 _JPEG_STEPS = [(92, None), (85, None), (85, 2400), (80, 1920)]
+_MAX_PIXELS = 50_000_000    # a larger picture isn't decoded: a small file can declare a huge one
 
 
 def shrink(data: bytes, limit: int) -> tuple[bytes, bool] | None:
@@ -33,22 +34,26 @@ def shrink(data: bytes, limit: int) -> tuple[bytes, bool] | None:
     return None
 
 
-def _fingerprint(obj, seen=frozenset()) -> str:
-    """Hash an object by content, so two copies in different places match."""
+def _fingerprint(obj, memo: dict) -> str:
+    """Describe an object by content, so two copies in different places match. Each indirect
+    object is hashed once, however often it is referred to."""
     if not isinstance(obj, pikepdf.Object):
         return repr(obj)
     if obj.is_indirect:
-        if obj.objgen in seen:
-            return "cycle"
-        seen = seen | {obj.objgen}
+        if obj.objgen in memo:
+            return memo[obj.objgen]
+        memo[obj.objgen] = f"cycle {obj.objgen}"      # seen again before it is finished
     if isinstance(obj, pikepdf.Array):
-        return "[" + ",".join(_fingerprint(v, seen) for v in obj) + "]"
-    if isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
-        body = ",".join(f"{k}={_fingerprint(obj[k], seen)}" for k in sorted(obj.keys()) if k != "/Length")
+        body = "[" + ",".join(_fingerprint(v, memo) for v in obj) + "]"
+    elif isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
+        body = "{" + ",".join(f"{k}={_fingerprint(obj[k], memo)}" for k in sorted(obj.keys()) if k != "/Length") + "}"
         if isinstance(obj, pikepdf.Stream):
-            body += "|" + hashlib.sha256(obj.read_raw_bytes()).hexdigest()
-        return "{" + body + "}"
-    return repr(obj)
+            body += hashlib.sha256(obj.read_raw_bytes()).hexdigest()
+    else:
+        body = repr(obj)
+    if obj.is_indirect:
+        body = memo[obj.objgen] = hashlib.sha256(body.encode()).hexdigest()
+    return body
 
 
 def _images(pdf):
@@ -58,9 +63,9 @@ def _images(pdf):
 
 
 def _merge_duplicate_images(pdf) -> None:
-    first, replace = {}, {}
+    first, replace, memo = {}, {}, {}
     for image in _images(pdf):
-        keeper = first.setdefault(_fingerprint(image), image)
+        keeper = first.setdefault(_fingerprint(image, memo), image)
         if keeper.objgen != image.objgen:
             replace[image.objgen] = keeper
 
@@ -87,6 +92,8 @@ def _recompress(pdf, quality: int, max_side: int | None) -> None:
             continue
         size = len(obj.read_raw_bytes())
         if size < 200_000:
+            continue
+        if int(obj.Width) * int(obj.Height) > _MAX_PIXELS:
             continue
         picture = pikepdf.PdfImage(obj).as_pil_image()
         if picture.mode not in ("RGB", "L"):

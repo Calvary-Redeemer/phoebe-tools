@@ -95,5 +95,17 @@ def test_the_job_publishes_a_shrunk_copy_and_still_checks_the_original(tmp_path,
     assert any("I'll upload a" in line for line in post)
     approved = {c["field"]: c for c in changes}
     assert worker._folder_changed(drive, approved) is None
+    # A file swapped into the inbox and named in the proposal is not one made from the original.
+    forged = {k: {**c, "new": f"sha256:{hashlib.sha256(deck(pages=2)).hexdigest()} {slides['name']}"}
+              for k, c in approved.items()}
+    assert "changed or was removed" in worker._folder_changed(drive, forged)
     drive.data = deck(pages=4)
     assert "changed or was removed" in worker._folder_changed(drive, approved)
+
+
+def test_objects_referred_to_many_times_are_hashed_once():
+    pdf = pikepdf.new()
+    node = pdf.make_indirect(pikepdf.Array([1]))
+    for _ in range(60):                     # 2**60 paths if each reference were walked again
+        node = pdf.make_indirect(pikepdf.Array([node, node]))
+    assert len(shrinker._fingerprint(node, {})) == 64
