@@ -43,7 +43,7 @@ def test_a_title_with_no_passage_is_reported_once_with_the_exact_change():
              "old": "", "new": "Isaiah 40:1-11"}]}
     # with the gate off (no code) a person is asked, in the words of one finding
     assert result["report"].splitlines()[3:] == [
-        "*Needs a person:* the title has no passage. The plan title and sermon item both say \"Isaiah 40:1-11\"."]
+        f"*To do:* On SermonAudio, change the title to \"{FULL}\"."]
 
 
 def test_with_a_code_the_post_ends_with_the_line_to_approve():
@@ -61,7 +61,6 @@ def test_with_a_code_the_post_ends_with_the_line_to_approve():
         "*SermonAudio · Sun Nov 22* (Monday check)",
         TITLE,
         "Matt Example · Foundations in Genesis · 51:40",
-        "The title has no passage. The plan title and sermon item both say \"Isaiah 40:1-11\".",
         f"✅ this post and I'll change the title to \"{FULL}\" and set the Bible text to \"Isaiah 40:1-11\". (P-9QX4)",
     ])
 
@@ -71,17 +70,30 @@ def test_a_bible_text_that_is_already_there_is_left_out_of_the_proposal():
     assert [c["field"] for c in result["proposal"]["changes"]] == ["fullTitle"]
 
 
-@pytest.mark.parametrize("listed", ["Christmas Eve Service", "A Revelation of Comfort", ""])
-def test_a_title_that_is_not_exactly_the_sermon_title_is_only_reported(listed):
-    result = run(the_plan(**ADVENT), listing(title=listed, bible=""))
-    assert "proposal" not in result and result["fixes"] == []
-    assert codes(result)[:2] == ["listing_no_passage", "listing_title_format"]
+def test_a_title_worded_differently_is_offered_with_both_wordings_shown():
+    from servers.pco.listing import check_listing
+    result = check_listing(NOV_22, NOV_22, the_plan(**ADVENT), None,
+                           [listing(title="A Revelation of Comfort", bible=""), WEEK_BEFORE], CONV,
+                           lambda *a: "P-9QX4")
+    assert result["report"].splitlines()[3:] == [
+        f"SermonAudio calls it \"A Revelation of Comfort\"; Planning Center calls it \"{TITLE}\". "
+        "If SermonAudio is right, fix the plan title and sermon item instead.",
+        f"✅ this post and I'll change the title to \"{FULL}\" and set the Bible text to \"Isaiah 40:1-11\". (P-9QX4)"]
+    # with no code, the same is one line for a person
+    manual = run(the_plan(**ADVENT), listing(title="A Revelation of Comfort", bible=""))
+    assert codes(manual) == ["listing_no_passage"]
+    assert f"change the title to \"{FULL}\". SermonAudio calls it" in manual["report"]
+
+
+def test_an_empty_title_is_not_offered():
+    result = run(the_plan(**ADVENT), listing(title="", bible=""))
+    assert "proposal" not in result and codes(result)[0] == "listing_no_passage"
 
 
 def test_nothing_is_proposed_when_planning_center_disagrees_with_itself():
     other = dict(ADVENT, sermon=f"Sermon: Isaiah 40:1-11 | A Revelation of Comfort | Matt Example")
     result = run(the_plan(**other), listing(title=TITLE, bible=""))
-    assert "proposal" not in result
+    assert "proposal" not in result and "Planning Center has two titles for it" in result["report"]
 
 
 # ---- the scheduled job proposes; a question in chat does not ----
@@ -120,7 +132,7 @@ def test_the_scheduled_check_saves_a_proposal_and_asks_for_a_check_mark(job, sta
 def test_asked_in_chat_or_with_the_gate_off_nothing_is_proposed(job, state):
     job()
     result = pco_server.check_sermon_listing()                       # the tool Phoebe has in conversation
-    assert result["proposal"]["code"] is None and "Needs a person" in result["report"]
+    assert result["proposal"]["code"] is None and "To do:" in result["report"]
     job(gate={**GATE, "enabled": False})
     assert pco_server.sermon_listing_check_for_job()["proposal"]["code"] is None
     job(gate=None)
@@ -208,9 +220,9 @@ def test_a_title_someone_changed_in_the_meantime_is_left_alone(state):
 
 @pytest.mark.parametrize("changes", [
     [{"system": "sermonaudio", "sermon_id": SID, "sunday": "2026-11-22", "field": "fullTitle", "old": TITLE,
-      "new": "Something Else Entirely"}],                                           # not passage | old title
+      "new": "Something Else Entirely"}],                                           # not passage | title
     [{"system": "sermonaudio", "sermon_id": SID, "sunday": "2026-11-22", "field": "fullTitle", "old": TITLE,
-      "new": "Isaiah 40:1-11 | A Different Title"}],
+      "new": "A Different Title | No Passage"}],
     [{"system": "sermonaudio", "sermon_id": SID, "sunday": "2026-11-22", "field": "speakerName", "old": "Matt Example",
       "new": "Someone Else"}],                                                      # not this kind's field
     [{"system": "sermonaudio", "sermon_id": SID, "sunday": "2026-11-22", "field": "fullTitle", "old": TITLE, "new": FULL},

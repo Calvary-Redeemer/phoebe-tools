@@ -253,7 +253,7 @@ def test_a_field_is_changed_once_and_a_person_s_correction_is_then_left_alone(to
     assert fake.writes == [] and fake.record["fullTitle"] == "Genesis 4:17-5:32 | Seeds of Sin"
     assert result["report"].splitlines()[1] == "Genesis 4:17-5:32 | Seeds of Sin"
     assert result["report"].splitlines()[-1] == (
-        "*Needs a person:* the title differs from Planning Center again after I changed it once "
+        "*To do:* the title differs from Planning Center again after I changed it once "
         "(to \"Genesis 4:17-5:32 | Seeds of Sin & Hope\"), so I left it as it is.")
 
 
@@ -289,7 +289,7 @@ def test_a_fix_list_asking_for_another_field_or_another_sunday_is_refused(tool):
 def test_if_the_update_moves_anything_else_the_post_says_so(tool):
     fake = tool(FakeSermonAudio(drops=("publishTimestamp",)))
     report = sa_server.apply_listing_fixes()["report"]
-    assert "*Fixed:*" in report and "*Needs a person:*" in report
+    assert "*Fixed:*" in report and "*To do:*" in report
     assert "something else on the listing is different: publishTimestamp is \"None\"" in report
     assert "The listing as it was is saved in sermonaudio-fixes/" in report
 

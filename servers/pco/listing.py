@@ -144,12 +144,11 @@ def _settle(sunday: date, what: str, noun: str, listing: str, first: tuple[str, 
                                 f"odd one out: it says \"{second_value}\".", ok=True)
     if outcome == "three_way":
         return outcome, Finding(iso, "three_way_disagreement",
-                                f"{what} is written three ways: SermonAudio \"{listing}\", {first_name} "
-                                f"\"{first_value}\", {second_name} \"{second_value}\".")
+                                f"Make these match: {what} is \"{listing}\" on SermonAudio, \"{first_value}\" in "
+                                f"{first_name}, and \"{second_value}\" in {second_name}.")
     name, value = (first_name, first_value) if first_value else (second_name, second_value)
     return outcome, Finding(iso, mismatch_code,
-                            f"{what} says \"{listing}\" on SermonAudio and \"{value}\" in {name}. Planning Center "
-                            "has it in only one place I can read, so nothing was changed.")
+                            f"Fix whichever is wrong: {what} is \"{listing}\" on SermonAudio and \"{value}\" in {name}.")
 
 
 # ---- which listing ----
@@ -178,8 +177,8 @@ def choose_listing(sermons: list[dict], sunday: date, plan_passages: list[str],
         texts = [sermon.get("title"), sermon.get("bible_text")]
         if any(_same_passage(t, p) for t in texts if t for p in plan_passages if passage_key(p)):
             return sermon, [Finding(iso, "listing_category",
-                                    f"the listing is filed under \"{sermon.get('event_type')}\", not "
-                                    f"\"{conv.listing_event_type}\".")]
+                                    f"On SermonAudio, change the category to \"{conv.listing_event_type}\". It is "
+                                    f"\"{sermon.get('event_type')}\".")]
     for sermon in sermons:      # uploaded since Sunday, dated some other day
         published = _published_day(sermon, conv)
         if (published and published >= sunday and sermon.get("preach_date") != iso
@@ -253,34 +252,45 @@ def check_listing(today: date, sunday: date, detail: dict | None, previous_serie
     if outcome == "fix" and in_form:
         new_passage = with_colons(title_src["passage"])
         title_parts.append(_agree("the passage", listed_passage, new_passage, "the plan title and sermon item"))
-    elif outcome == "fix" and listed_passage:
-        findings.append(Finding(iso, "listing_passage_mismatch",
-                                f"the listing says \"{listed_passage}\"; the plan title and sermon item both "
-                                f"say \"{with_colons(title_src['passage'])}\"."))
-    elif outcome == "fix":
-        # No passage anywhere in the title. When the title is exactly the sermon title both
-        # Planning Center places give, the fix is known: put their passage in front of it.
-        wanted = with_colons(title_src["passage"])
-        findings.append(Finding(iso, "listing_no_passage",
-                                f"the title has no passage. The plan title and sermon item both say \"{wanted}\"."))
-        if (full_title and _same_title(title_src["title"], item_src["title"])
-                and _same_title(full_title, title_src["title"])):
-            changes = [{"system": "sermonaudio", "sermon_id": str(listing.get("sermon_id") or ""), "sunday": iso,
-                        "field": "fullTitle", "old": full_title, "new": f"{wanted} | {title_src['title']}"}]
-            if not (listing.get("bible_text") or "").strip() and passage_key(wanted):
-                changes.append({**changes[0], "field": "bibleText", "old": "", "new": wanted})
-            proposal = {"kind": "listing_add_passage", "about": f"SermonAudio listing for {iso}", "changes": changes}
     elif in_form and mixed_reference(listed_passage):
         new_passage = with_colons(listed_passage)
         title_parts.append({"kind": "punctuation", "what": "the passage", "was": listed_passage, "now": new_passage})
 
+    # A title that isn't Passage | Sermon Title gets one line, holding the whole title to use.
+    handled_title = False
+    if not in_form and outcome == "fix":
+        handled_title = True
+        wanted = with_colons(title_src["passage"])
+        agreed = _same_title(title_src["title"], item_src["title"])
+        differs = bool(full_title and not listed_passage and not _same_title(full_title, title_src["title"]))
+        new = f"{wanted} | {title_src['title'] if agreed else full_title}"
+        note = ""
+        if not agreed:
+            why = (f" Planning Center has two titles for it: \"{title_src['title']}\" (plan title) and "
+                   f"\"{item_src['title']}\" (sermon item).")
+        elif differs:
+            note = (f"SermonAudio calls it \"{full_title}\"; Planning Center calls it \"{title_src['title']}\". "
+                    "If SermonAudio is right, fix the plan title and sermon item instead.")
+            why = f" {note}"
+        else:
+            why = ""
+        code_name = "listing_title_format" if listed_passage else "listing_no_passage"
+        findings.append(Finding(iso, code_name, f"On SermonAudio, change the title to \"{new}\".{why}"))
+        # Phoebe offers it herself when the title holds no passage and Planning Center has one title.
+        if agreed and full_title and not listed_passage:
+            changes = [{"system": "sermonaudio", "sermon_id": str(listing.get("sermon_id") or ""), "sunday": iso,
+                        "field": "fullTitle", "old": full_title, "new": new}]
+            if not (listing.get("bible_text") or "").strip() and passage_key(wanted):
+                changes.append({**changes[0], "field": "bibleText", "old": "", "new": wanted})
+            proposal = {"kind": "listing_add_passage", "about": f"SermonAudio listing for {iso}",
+                        "changes": changes, **({"note": note} if note else {})}
+
     # sermon title
     new_title = None
-    if not in_form and proposal:
-        pass                                    # said once already, with what would fix it
-    elif not in_form:
-        findings.append(Finding(iso, "listing_title_format",
-                                f"the listing's title isn't in the form Passage | Sermon Title: \"{full_title}\"."))
+    if not in_form:
+        if not handled_title:
+            findings.append(Finding(iso, "listing_title_format",
+                                    f"On SermonAudio, write the title as Passage | Sermon Title. It is \"{full_title}\"."))
     else:
         listed_title = in_form.group("title").strip()
         new_title = listed_title
@@ -314,8 +324,8 @@ def check_listing(today: date, sunday: date, detail: dict | None, previous_serie
                                  [{"kind": "follow", "what": "the Bible text", "was": bible_text, "now": changed}]))
             else:
                 findings.append(Finding(iso, "listing_bible_text_mismatch",
-                                        f"the Bible text field says \"{bible_text}\", which doesn't include "
-                                        f"{new_passage}."))
+                                        f"On SermonAudio, set the Bible text to \"{new_passage}\". It says "
+                                        f"\"{bible_text}\"."))
 
     # speaker
     listed_speaker = (listing.get("speaker") or "").strip()
@@ -339,21 +349,20 @@ def check_listing(today: date, sunday: date, detail: dict | None, previous_serie
                              [_agree("the speaker", listed_speaker, name, "the Preacher position and sermon item")]))
         else:
             findings.append(Finding(iso, "listing_speaker_mismatch",
-                                    f"the speaker says \"{listed_speaker}\"; the Preacher position and sermon item "
-                                    f"both say {name}, who isn't on a recent listing, so I left it."))
+                                    f"On SermonAudio, set the speaker to \"{name}\". It says \"{listed_speaker}\"."))
 
     # never changed, always said
     if not listing.get("has_audio"):
-        findings.append(Finding(iso, "listing_no_audio", "the listing has no audio attached."))
+        findings.append(Finding(iso, "listing_no_audio", "Upload the audio to the SermonAudio listing."))
     series = (listing.get("series") or "").strip()
     if not series:
-        findings.append(Finding(iso, "listing_no_series", "the listing isn't in a series."))
+        findings.append(Finding(iso, "listing_no_series", "On SermonAudio, add the listing to a series."))
     elif says["series"] and previous_series and _loose(says["series"]) != _loose(previous_series):
         week_before = (sunday - timedelta(days=7)).isoformat()
         earlier = next((s for s in sermons if s.get("preach_date") == week_before
                         and _loose(s.get("event_type")) == _loose(conv.listing_event_type)), None)
         if earlier and _loose(earlier.get("series")) == _loose(series):
             findings.append(Finding(iso, "listing_series_unchanged",
-                                    f"Planning Center starts a new series this Sunday (\"{says['series']}\"), but "
-                                    f"the listing is still in \"{series}\"."))
+                                    f"On SermonAudio, move the listing to the new series, \"{says['series']}\". It is "
+                                    f"still in \"{series}\"."))
     return finish(findings, fixes, proposal)
