@@ -20,6 +20,7 @@ from servers.sermonaudio.client import SermonAudioClient
 from servers.sermonaudio.fixes import FixError, _current, apply_fixes
 from shared import approvals
 from shared.passages import find_passage, passage_key
+from shared.safe_text import scrub
 
 SYSTEM = "sermonaudio"
 _LABEL = {"fullTitle": "the title", "bibleText": "the Bible text"}
@@ -95,4 +96,4 @@ def apply_approved(client_factory, now: datetime, config: approvals.Config) -> l
         return []
     approvals.read_ledger()                 # an unreadable record stops everything before a change
     client = client_factory()
-    return [apply_one(proposal, client, now) for proposal in ready]
+    return [scrub(apply_one(proposal, client, now)) for proposal in ready]

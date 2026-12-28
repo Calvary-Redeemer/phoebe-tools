@@ -24,6 +24,7 @@ from servers.youtube import slides, thumbnail
 from servers.youtube.client import YouTubeClient, check_text
 from shared import approvals
 from shared.cache import cache_path, read_json
+from shared.safe_text import scrub
 
 ZONE = ZoneInfo("America/Denver")
 WAIT_FOR_RECORDING_UNTIL = 15          # hour of the day
@@ -184,7 +185,7 @@ def run(client: YouTubeClient, now: datetime, settings: dict, *, last: bool) -> 
         lines.append(f"✅ this post and I'll publish the title, description, and thumbnail.  ({code})")
     # Hermes uploads the file a "MEDIA:/path" line names, and takes the line out of the post.
     # Only the last line may do that: text from the plan or a file name must not attach files.
-    lines = [re.sub(r"(?i)media:", "media -", line) for line in lines]
+    lines = [scrub(re.sub(r"(?i)media:", "media -", line)) for line in lines]
     lines.append(f"MEDIA:{state_dir() / 'youtube' / f'{video_id}.png'}")
     return "\n".join(lines)
 

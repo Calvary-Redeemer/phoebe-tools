@@ -30,6 +30,7 @@ from servers.pco.readiness import plan_date, run_check, upcoming_sundays
 from shared import approvals
 from shared.cache import CacheError, read_json, write_json
 from shared.schedule_cache import read_cache
+from shared.safe_text import scrub
 
 mcp = FastMCP(
     "pco",
@@ -153,7 +154,8 @@ def sunday_readiness_for_job(weeks: int = 6) -> dict:
     """What the scheduled job runs (job_post.py). The same check; in addition, song titles that
     only need quotes are saved as a proposal and the post ends with the line to approve.
     Asked in chat, the check never makes a proposal."""
-    return _sunday_readiness(weeks, propose=True)
+    result = _sunday_readiness(weeks, propose=True)
+    return {**result, "report": scrub(result["report"])}    # it quotes plan and schedule text
 
 
 def _sunday_readiness(weeks: int, propose: bool) -> dict:
