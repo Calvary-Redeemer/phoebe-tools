@@ -61,6 +61,7 @@ _POST_EARLY, _POST_LATE = timedelta(minutes=2), timedelta(minutes=15)
 KINDS["website_sermon"] = "churchco"     # Job H: servers/churchco, run in its own container
 KINDS["info_mail"] = "gmail"             # info@ replies and forwards: servers/gmail/desk.py
 KINDS["member_date"] = "pco"             # join and end dates: servers/pco/people_dates.py
+KINDS["plan_details"] = "pco"            # blank sermon and reading items: servers/pco/approved.py
 KINDS["mail_draft"] = "mailchimp"        # a draft only, never sent: servers/workspace/body_mail.py
 
 

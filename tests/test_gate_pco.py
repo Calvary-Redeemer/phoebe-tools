@@ -9,7 +9,7 @@ import yaml
 
 from servers.pco import approved, client as pco_client_module, server as pco_server
 from servers.pco.client import PCOClient, PCOError
-from servers.pco.readiness import run_check, song_quote_changes
+from servers.pco.readiness import plan_detail_changes, run_check, song_quote_changes
 from shared import approvals
 from shared.approvals import Config
 from tests.test_pco import make_client
@@ -270,7 +270,7 @@ def test_what_is_never_written():
     for items, said in (
         ({"1": {"title": "\"In Christ Alone\""}, "2": {"title": "\"Doxology\""}}, "*Done*"),      # already in place
         ({"1": {"title": "In Christ Alone", "item_type": "item"}, "2": {"title": "Doxology", "item_type": "header"}},
-         "isn't a song item any more"),
+         "isn't the kind of item it was"),
         ({}, "is no longer in the plan"),
     ):
         code = proposed(TWO)
@@ -329,3 +329,42 @@ def test_anything_else_that_moved_on_the_item_is_named():
     fake = FakePlan({"1": {"title": "In Christ Alone"}}, also_moves={"length": 0})
     [line] = run_step(fake)
     assert "*Done*" in line and "something else on the item is different after the change (length)" in line
+
+
+# ---- blank sermon and reading items ----
+
+def blank_plan(title='Genesis 2.1-3; Exodus 20.8-11 | "The Rest of God"', preachers=("Matt Example",), items=None):
+    items = items or (("7", "Scripture Reading", "item"), ("8", "Sermon", "item"), ("9", "Sermon", "header"))
+    return {"plan": {"id": "55", "service_type_id": "77", "title": title},
+            "items": [{"id": i, "title": t, "item_type": k} for i, t, k in items],
+            "team": [{"position": "Preacher", "name": n, "status": "confirmed"} for n in preachers]}
+
+
+@pytest.mark.parametrize("title, passage, heading", [
+    ('Genesis 2.1-3; Exodus 20.8-11 | "The Rest of God"', "Genesis 2:1-3; Exodus 20:8-11", "The Rest of God"),
+    ('Matthew 11.28-30: "Restless Till We Rest"', "Matthew 11:28-30", "Restless Till We Rest"),
+    ('Advent Week 1: Isaiah 9.1-7 "Rejoicing"', "Isaiah 9:1-7", "Rejoicing"),
+    ("Luke 2:8-20 | Good News", "Luke 2:8-20", "Good News")])
+def test_blank_items_are_filled_from_the_plan_title(title, passage, heading):
+    changes = plan_detail_changes(NOV_22, blank_plan(title), CONV, None)
+    assert [(c["item"], c["new"]) for c in changes] == [
+        ("7", f"Scripture Reading: {passage}"), ("8", f"Sermon: {passage} | {heading} | Matt Example")]
+
+
+def test_nothing_is_guessed():
+    assert plan_detail_changes(NOV_22, blank_plan("One Off"), CONV, None) == []
+    assert plan_detail_changes(NOV_22, blank_plan(""), CONV, None) == []
+    other = {"passage": "John 1:1-5", "preachers": []}
+    assert plan_detail_changes(NOV_22, blank_plan(), CONV, other) == []
+    for preachers in ((), ("A One", "B Two")):                      # no preacher to name: the reading only
+        assert [c["item"] for c in plan_detail_changes(NOV_22, blank_plan(preachers=preachers), CONV, None)] == ["7"]
+    filled = (("7", "Scripture Reading: John 1", "item"), ("8", "Sermon: John 1 | T | P", "item"))
+    assert plan_detail_changes(NOV_22, blank_plan(items=filled), CONV, None) == []
+
+
+def test_a_fill_in_that_is_not_one_is_refused():
+    changes = plan_detail_changes(NOV_22, blank_plan(), CONV, None)
+    approved._checked({"kind": "plan_details", "changes": changes})
+    for bad in ({"old": "Welcome"}, {"new": "Anything else"}, {"new": "Sermon: a\nb"}):
+        with pytest.raises(approved.Refused):
+            approved._checked({"kind": "plan_details", "changes": [{**changes[1], **bad}]})

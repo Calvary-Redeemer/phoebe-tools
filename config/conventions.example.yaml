@@ -89,6 +89,7 @@ approvals:
   approvers: channel          # anyone in the channel; or a list of Slack member IDs
   expires_hours: 72           # a proposal nobody approved stops working after this long
   kinds:
+    plan_details: false           # fill a blank Sermon or Scripture Reading item from the plan title
     song_quotes: true             # put a song title in this Sunday's plan in quotes
     listing_add_passage: true     # give Sunday's SermonAudio title its passage
     info_mail: false              # send an info@ reply or forward (needs the desk: block in inbox.yaml)
