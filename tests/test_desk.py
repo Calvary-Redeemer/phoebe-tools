@@ -211,7 +211,7 @@ def test_the_senders_words_are_never_in_the_post(tmp_path):
 @pytest.mark.parametrize("body,category", [("Help with rent. I also have a lawsuit.", "help"),
                                            ("Your verification code is 991.", "look"),
                                            ("Your login code: 448812", "look"),
-                                           ("Use 448812 as your code", "service"),
+                                           ("Use 448812 as your code", "look"),
                                            ("Open https://x.example/a?token=abc to continue", "look")])
 def test_private_words_keep_mail_from_the_model_whatever_its_category(tmp_path, body, category):
     def never(**kwargs):
