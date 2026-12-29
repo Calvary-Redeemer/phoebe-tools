@@ -51,6 +51,13 @@ DRAFT_SECONDS = 60      # Hermes may stop a script after two minutes; later mail
 # codes and reset links.
 PRIVATE = ("pastoral", "leadership", "account")
 NO_REPLY = ("bill", "account", "government", "voicemail", "spam", "service", "automated", "cfc")
+# Sign-in codes and links, worded more widely than the triage words. Erring toward private only
+# means a person writes that reply themselves.
+SIGN_IN = re.compile(
+    r"(?is)\b(?:(?:log[- ]?in|sign[- ]?in|access|confirmation|verification|security|authentication) (?:code|link)"
+    r"|passcode|one[- ]time|otp|magic link|password|sign in to|log in to)\b"
+    r"|\bcode\b\D{0,20}\b\d{4,8}\b|\b\d{4,8}\b\D{0,20}\bcode\b"
+    r"|https?://\S*(?:reset|verify|token|magic)\S*")
 YES, FORWARD = "white_check_mark", "arrow_right"
 ROUTE = {"pastoral": "elders", "leadership": "elders", "government": "elders", "help": "deacons",
          "building": "building", "bill": "treasurer"}
@@ -122,7 +129,7 @@ def _safe(text: str) -> str:
 def is_private(kind: str, mail: Mail, rules: Rules) -> bool:
     """By category, or by any private category's words: a money request that also mentions a
     lawsuit is filed under one and is still private."""
-    return kind in PRIVATE or any(
+    return kind in PRIVATE or bool(SIGN_IN.search(f"{mail.subject}\n{mail.body}")) or any(
         mentions_any(mail, k, KEYWORDS[k] + tuple(rules.keywords.get(k, ()))) for k in PRIVATE)
 
 
@@ -167,10 +174,9 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
              f"*{CATEGORIES[kind]}*" + (f" {mentions[kind]}" if mentions.get(kind) else "")]
     if scam:
         lines.append("⚠️ *Be careful, this may be a scam.* Don't pay or click until someone has checked.")
-    # Never the sender's own text: a reply in this thread hands the post to Phoebe's chat AI,
+    # Never the sender's own text, subject included: a reply in this thread hands the post to Phoebe's chat AI,
     # which has tools, so a stranger's words could steer it.
     if not private:
-        lines.append(f"Subject: {_safe(plain(mail.subject, 100)) or '(none)'}")
         if summary:
             lines.append(_safe(summary))
     claimed_differs = to and mail.claimed and to != mail.claimed and category != "contact_form"

@@ -49,7 +49,7 @@ someone gets its own post in a private channel, with the reply drafted and the f
 
 - The hosted model (OpenRouter, providers that keep nothing) drafts. It has no tools, can't
   choose an address, and never sees pastoral, leadership or sign-in mail.
-- The post never carries the sender's own words, only the subject and a one-line summary,
+- The post never carries the sender's own words, subject included, only a one-line summary,
   because a thread reply hands the post to Phoebe's chat AI.
 - Sending uses a second token (`gmail-send.token`, `gmail.send` only). Only `desk.py` uses it,
   and only for a post it made and recorded.
