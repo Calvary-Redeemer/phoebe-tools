@@ -91,7 +91,8 @@ approvals:
   kinds:
     song_quotes: true             # put a song title in this Sunday's plan in quotes
     listing_add_passage: true     # give Sunday's SermonAudio title its passage
-    info_mail: false              # send an info@ reply or forward (needs the desk: block in inbox.yaml)
+    info_mail: false
+    member_date: false              # send an info@ reply or forward (needs the desk: block in inbox.yaml)
 
 # Job E (Sunday's YouTube stream). Without channel_id the job refuses to run.
 youtube:

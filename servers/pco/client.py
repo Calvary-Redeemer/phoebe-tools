@@ -26,6 +26,7 @@ USER_AGENT = "phoebe-tools (Calvary Redeemer church admin agent)"
 MAX_RETRIES = 3
 MAX_TITLE = 200
 _ID = re.compile(r"^\d{1,20}$")
+_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})$")
 
 
 class PCOError(RuntimeError):
@@ -116,6 +117,26 @@ class PCOClient:
                            "Phoebe's Services permission may not allow editing this plan.")
         if resp.status_code >= 400:
             raise PCOError(f"Planning Center returned HTTP {resp.status_code} for the change; nothing was confirmed.")
+
+    def add_field_date(self, person_id: str, field_definition_id: str, value: str) -> None:
+        """Fill one blank custom date field on one profile. The only change made in People.
+
+        One attempt, no retry: the caller reads the field again to see what happened.
+        """
+        if not (_ID.match(str(person_id)) and _ID.match(str(field_definition_id)) and _DATE.match(value)):
+            raise PCOError("That isn't a Planning Center person, field, and date.")
+        body = {"data": {"type": "FieldDatum",
+                         "attributes": {"field_definition_id": str(field_definition_id), "value": value}}}
+        try:
+            resp = self._http.post(f"/people/v2/people/{person_id}/field_data", json=body)
+        except httpx.HTTPError as exc:
+            raise PCOError(f"Could not reach Planning Center: {type(exc).__name__}. "
+                           "The date may or may not have been saved; check the profile.") from exc
+        if resp.status_code in (401, 403):
+            raise PCOError(f"Planning Center refused the change ({resp.status_code}). Phoebe needs to be an "
+                           "Editor in People, and able to change this field.")
+        if resp.status_code >= 400:
+            raise PCOError(f"Planning Center returned HTTP {resp.status_code}; nothing was confirmed.")
 
     def close(self) -> None:
         self._http.close()
