@@ -2,8 +2,9 @@
 # Turn on the info@ desk on the NAS. Before this: the code is on GitHub main, gmail-send.token
 # is in secrets/, inbox.yaml has its desk: block, and @phoebe-bot is in the info@ channel.
 #
-#     ssh -t rskadmin@100.69.242.124 'sudo cat /volume2/docker/hermes/tools/deploy/inbox/deploy.sh' | less
-#     ssh -t rskadmin@100.69.242.124 'bash /tmp/deploy.sh'
+# From the Mac, in a checkout of main:
+#     ssh rskadmin@100.69.242.124 'cat > /tmp/inbox_deploy.sh' < deploy/inbox/deploy.sh
+#     ssh -t rskadmin@100.69.242.124 'bash /tmp/inbox_deploy.sh'
 #
 # Safe to run twice. Off again: set approvals.kinds.info_mail to false in conventions.yaml.
 set -u
