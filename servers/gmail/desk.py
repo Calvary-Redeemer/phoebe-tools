@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.message import EmailMessage
@@ -42,6 +43,7 @@ from shared.secrets import require
 
 KIND = "info_mail"
 MAX_POSTS = 10
+DRAFT_SECONDS = 60      # Hermes may stop a script after two minutes; later mail is posted undrafted
 SNIPPET = 700
 PRIVATE = ("pastoral", "leadership")            # never sent to the model, never quoted in the post
 NO_REPLY = ("bill", "account", "government", "voicemail", "spam", "service", "automated", "cfc")
@@ -182,7 +184,7 @@ def propose(found: list[tuple[str, str, str, Mail | None, bool]], state: Path, n
     posted to, so the mail is tried again; an email already posted is not posted twice."""
     channel = str(desk["channel"])
     sending = config.allows(KIND)
-    posted = 0
+    posted, started = 0, time.monotonic()
     waiting = [f for f in found if f[3] is None or wants_post(f[2], f[3], f[4])]
     waiting.sort(key=lambda f: not inbox_feed.sensitive_kind(f[2], f[3], rules))     # urgent ones first
     left: list[str] = []
@@ -198,12 +200,15 @@ def propose(found: list[tuple[str, str, str, Mail | None, bool]], state: Path, n
             posted += 1
             continue
         text, action = make(category, mail, now, desk, rules, sending=sending, key=key,
-                            mentions=mentions, drafting=drafting)
+                            mentions=mentions,
+                            drafting=drafting if time.monotonic() - started < DRAFT_SECONDS else lambda **_: None)
         ts = slack.post(channel, text)
         posted += 1
         if action["reply_to"] or action["group"]:
             _save(record, {**action, "gmail_id": gmail_id, "thread_id": thread_id, "ts": ts, "channel": channel,
                            "expires": (now + timedelta(hours=config.expires_hours)).isoformat()})
+        else:                               # nothing to send; remembered so it isn't posted twice
+            _save(folder(state, "done") / record.name, {"gmail_id": gmail_id, "outcome": "posted"})
     if left:
         kinds = ", ".join(f"{left.count(k)} {k}" for k in dict.fromkeys(left))
         slack.post(channel, f"{len(left)} more in info@ that I didn't post one by one: {kinds}.")
@@ -236,7 +241,9 @@ def decide(messages: list[dict], item: dict, config: approvals.Config) -> dict |
         if match and approvers(message, YES):
             own = (_unslack(match.group(1)).strip(), approvers(message, YES)[0])
     group = item.get("group", "")
-    if own and item.get("reply_to") and own[0] and not re.search(r"<[@!#]", own[0]):
+    if own:                  # someone chose their own words, so the draft must not go instead
+        if not item.get("reply_to") or not own[0] or re.search(r"<[@!#]", own[0]):
+            return None
         return {"by": own[1], "reply": own[0], "forward": group if yes or forward_only else ""}
     if yes:
         return {"by": yes[0], "reply": item.get("draft", ""), "forward": group}
@@ -294,7 +301,7 @@ def act(item: dict, choice: dict, desk: dict, reader: GmailClient, sender: Gmail
             done.append(f"forwarded to {choice['forward']}")
     except NotSent as exc:
         return [f"*{'Partly done' if done else 'Not sent'}*: {'; '.join(done) + '. ' if done else ''}{exc}"]
-    except (GmailError, OSError, ValueError, KeyError) as exc:
+    except Exception as exc:                   # whatever it was, say so under the post
         return [f"⚠️ {'; '.join(done) + '. ' if done else ''}I couldn't confirm the rest went out "
                 f"({type(exc).__name__}). Check Sent in Phoebe's Gmail before sending by hand."]
     return [f"*Done* (✅ from <@{choice['by']}>): {' and '.join(done)}."]
@@ -322,14 +329,10 @@ def apply(state: Path, now: datetime, desk: dict, config: approvals.Config, slac
                               "replied": bool(choice["reply"]), "forwarded": choice["forward"]})
             path.unlink()
             for said in act(item, choice, desk, reader_factory(), sender_factory()):
-                slack.post(item["channel"], _safe_result(said), item["ts"])
+                slack.post(item["channel"], scrub(said), item["ts"])
         except Exception as exc:                       # one bad post must not block the others
             problems.append(type(exc).__name__ if not isinstance(exc, (ValueError, RuntimeError)) else str(exc))
     return problems
-
-
-def _safe_result(text: str) -> str:
-    return scrub(text)
 
 
 def model_key() -> str:

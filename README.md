@@ -19,6 +19,8 @@ Planning Center places agree; see `servers/sermonaudio/fixes.py`.)
 | `servers/youtube` | planned (Week 4) | `get_latest_stream`, `get_video`, `propose_video_update` |
 | `shared/approvals.py`, `shared/slack_read.py` | The ✅ gate (off unless `approvals.enabled` is true) | Not tools. A scheduled check saves a proposed change and ends its post with "✅ this post and I'll …"; a script with no AI reads Slack (two read calls, nothing else) and applies what a person approved: song titles put in quotes (`servers/pco/approved.py`), a passage added to a SermonAudio title (`servers/sermonaudio/approved.py`) |
 
+The info@ desk (`servers/gmail/desk.py`, not a tool) sends an email only after a ✅ on its own post.
+
 There is no delete tool, no send tool that skips approval, and nothing for Giving,
 permissions, or member records.
 

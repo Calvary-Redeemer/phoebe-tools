@@ -50,7 +50,7 @@ def _send(url: str, payload: dict, key: str) -> dict:
     request = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json",
                                               "Authorization": f"Bearer {key}"})
-    with urllib.request.urlopen(request, timeout=45) as response:
+    with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)
 
 

@@ -36,4 +36,24 @@ instead posts who wants what, straight to that channel, and prints nothing:
   the hosted model.
 - `python tests/eval_summaries.py MODEL` tries a model on made-up mail.
 
-Replies (Phase 2) are not built: they need `gmail.modify` and the ✅ gate.
+## The info@ desk: replies and forwards after a ✅
+
+With a `desk:` block in inbox.yaml (`deploy/inbox/desk.example.yaml`) each email that needs
+someone gets its own post in a private channel, with the reply drafted and the forward listed:
+
+| You do | Phoebe does |
+|---|---|
+| ✅ on the post | sends the drafted reply from info@ and forwards to the listed group |
+| ➡️ on the post | forwards only |
+| write `Reply: …` in the thread, ✅ that message | sends your words instead |
+
+- The hosted model (OpenRouter, providers that keep nothing) drafts. It has no tools, can't
+  choose an address, and never sees pastoral or leadership mail.
+- Sending uses a second token (`gmail-send.token`, `gmail.send` only). Only `desk.py` uses it,
+  and only for a post it made and recorded.
+- Off switch: `approvals.kinds.info_mail: false`. Each post acts once and expires with
+  `approvals.expires_hours`.
+- Phoebe is in this channel, so a thread reply wakes her with the post. She can reword a
+  draft as a `Reply: …` message; a person still has to ✅ it.
+- Not handled: spam clearing (info@ is a group, so each member has their own copy) and
+  voicemail replies (call back by phone; ✅ forwards the recording).
