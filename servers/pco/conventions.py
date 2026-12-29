@@ -39,7 +39,7 @@ class PeopleRules:
     field_tab: str = "Membership Attributes"      # only used when two fields share a name
     new_profile_days: int = 7
     per_line: int = 8                             # more than this reads "and 6 more"
-    show_names: bool = False                      # false: numbered links, so no name reaches Slack
+    show_names: bool = True                       # false: numbered links, so no name reaches Slack
 
 
 @dataclass(frozen=True)

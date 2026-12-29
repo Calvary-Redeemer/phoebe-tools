@@ -15,6 +15,7 @@ from tests.test_readiness import RAW
 
 NOW = datetime(2027, 1, 11, 16, 5, tzinfo=timezone.utc)
 RULES = PeopleRules()
+NUMBERED = PeopleRules(show_names=False)
 NAMED = PeopleRules(show_names=True)
 
 
@@ -102,7 +103,7 @@ def backlog():
 
 
 def test_the_post_has_numbered_links_and_no_names():
-    post = people_report.render(backlog(), RULES, NOW, None)
+    post = people_report.render(backlog(), NUMBERED, NOW, None)
     url = people_report.PROFILE_URL
     assert post.splitlines() == [
         "*People records · Mon Jan 11* · everything still open",
@@ -117,10 +118,10 @@ def test_the_post_has_numbered_links_and_no_names():
         assert name not in post
 
 
-def test_names_show_only_when_switched_on_and_cannot_break_the_link():
-    odd = person(3, "Bob <!channel>|x", has_join_date=False)
-    post = people_report.render(find(odd), NAMED, NOW, None)
-    assert f"<{people_report.PROFILE_URL}3|Bob !channel x>" in post
+def test_names_show_by_default_and_cannot_break_the_post():
+    odd = person(3, "Bob <!channel>|x MEDIA:/opt/secrets/x P-ABCD", has_join_date=False)
+    post = people_report.render(find(odd), RULES, NOW, None)
+    assert f"<{people_report.PROFILE_URL}3|Bob !channel x MEDIA/opt/secrets/x P\u2011ABCD>" in post
     assert "Each number" not in post
 
 
@@ -148,7 +149,7 @@ def test_the_first_post_of_a_month_lists_the_backlog_new_first():
 
 def test_a_long_line_is_cut():
     many = [person(n, f"P{n} Sample", has_join_date=False) for n in range(1, 13)]
-    post = people_report.render(find(*many), RULES, NOW, None)
+    post = people_report.render(find(*many), NUMBERED, NOW, None)
     assert post.splitlines()[-1].endswith(", and 4 more after these")
 
 
@@ -238,7 +239,7 @@ def test_the_job_prints_saves_and_marks_nothing_new_the_second_week(tmp_path, mo
     counts = people_job.run(counts=True, client=fake_people(), now=NOW)
     assert "Likely duplicates: 1" in counts and not (state / "cache").exists()
     first = people_job.run(client=fake_people(), now=NOW)
-    assert "Merge each pair" in first and "Example" not in first
+    assert "Merge each pair" in first and "|Ann Example>" in first
     later = people_job.run(client=fake_people(), now=NOW)
     assert "Merge each pair" not in later
 
@@ -252,7 +253,7 @@ def test_a_failure_prints_one_warning_line(monkeypatch, capsys):
 
 def test_settings():
     assert parse_conventions(RAW).people == RULES
-    assert parse_conventions({**RAW, "people": {"show_names": True, "per_line": 3}}).people.per_line == 3
+    assert parse_conventions({**RAW, "people": {"show_names": False, "per_line": 3}}).people.per_line == 3
     for bad in ({"show_names": "yes"}, {"per_line": 0}, {"member_values": "Member"}, {"typo": 1}):
         with pytest.raises(ConventionsError):
             parse_conventions({**RAW, "people": bad})
