@@ -97,6 +97,14 @@ def test_a_refusal_is_said():
     assert "Editor in People" in fill("Joined: Ann Example 3/1/2020", Planning(refuse=403))[0]
 
 
+@pytest.mark.parametrize("line", [
+    "Joined: &lt;!channel&gt; 3/1/2020", "Joined &lt;https://example.org|click&gt; soon",
+    "Ended: Ann &lt;@U0PERSON00&gt; 3/1/2020"])
+def test_typed_text_never_comes_back_as_a_mention_or_link(line):
+    said = fill(line, Planning())[0]
+    assert "<" not in said and ">" not in said
+
+
 def test_the_write_takes_only_ids_and_a_date():
     with pytest.raises(PCOError):
         Planning().client().add_field_date("1/../2", "11", "2020-01-01")

@@ -93,6 +93,11 @@ def _style(client: PCOClient, field_id: str) -> str:
     return "%Y-%m-%d"
 
 
+def _shown(value: str) -> str:
+    """Typed or stored text going back into Slack: it must not become a mention or a link."""
+    return html.escape(" ".join(str(value).split())[:80], quote=False).replace("|", " ")
+
+
 def fill(text: str, client: PCOClient, rules: PeopleRules, now: datetime) -> list[str]:
     """Do one approved reply. Returns a sentence for each line."""
     missing = find_problems(read_people(client, rules), rules, now)
@@ -102,33 +107,33 @@ def fill(text: str, client: PCOClient, rules: PeopleRules, now: datetime) -> lis
     for line in filter(str.strip, html.unescape(text).splitlines()):
         match = _LINE.match(line.replace("*", ""))
         if not match:
-            said.append(f"• Not read: \"{line.strip()[:80]}\". Write it like `Joined: Ann Example 3/14/2019`.")
+            said.append(f"• Not read: \"{_shown(line)}\". Write it like `Joined: Ann Example 3/14/2019`.")
             continue
         joined = match.group(1).lower() == "joined"
         name, day = match.group(2).strip(), read_date(match.group(3))
         label = rules.join_date_field if joined else rules.end_date_field
         if day is None or not date(1900, 1, 1) <= day <= now.date():
-            said.append(f"• Not set for {name}: \"{match.group(3)}\" isn't a date that has happened.")
+            said.append(f"• Not set for {_shown(name)}: \"{_shown(match.group(3))}\" isn't a date that has happened.")
             continue
         found = _matches(name, missing.no_join_date if joined else missing.no_end_date)
         if len(found) != 1:
             why = "more than one profile has that name" if found else f"no one by that name is missing \"{label}\""
-            said.append(f"• Not set for {name}: {why}.")
+            said.append(f"• Not set for {_shown(name)}: {why}.")
             continue
         person = found[0]
         try:
             field_id = _field_id(definitions, tabs, label, rules.field_tab)
             if _current(client, person.id, field_id):
-                said.append(f"• Left alone, {person.name}: \"{label}\" already has a date.")
+                said.append(f"• Left alone, {_shown(person.name)}: \"{label}\" already has a date.")
                 continue
             client.add_field_date(person.id, field_id, day.strftime(_style(client, field_id)))
             if read_date(_current(client, person.id, field_id)) != day:
-                said.append(f"• Check {person.name}: I saved \"{label}\" but it doesn't read back as {day}.")
+                said.append(f"• Check {_shown(person.name)}: I saved \"{label}\" but it doesn't read back as {day}.")
                 continue
         except RuntimeError as exc:
-            said.append(f"• Not set for {person.name}: {exc}")
+            said.append(f"• Not set for {_shown(person.name)}: {exc}")
             continue
-        said.append(f"• {person.name}: \"{label}\" set to {day:%b} {day.day}, {day.year}.")
+        said.append(f"• {_shown(person.name)}: \"{label}\" set to {day:%b} {day.day}, {day.year}.")
     return said
 
 
