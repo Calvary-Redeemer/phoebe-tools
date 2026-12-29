@@ -41,7 +41,7 @@ from servers.gmail.triage import (CATEGORIES, GROUP_DOMAINS, KEYWORDS, MACHINE, 
 from shared import approvals, inbox_feed
 from shared.desk_slack import DeskSlack
 from shared.inbox_report import ADDRESS, SAFE_ID, when
-from shared.safe_text import plain, scrub
+from shared.safe_text import fold, plain, scrub
 from shared.secrets import require
 
 KIND = "info_mail"
@@ -53,11 +53,22 @@ PRIVATE = ("pastoral", "leadership", "account")
 NO_REPLY = ("bill", "account", "government", "voicemail", "spam", "service", "automated", "cfc")
 # Sign-in codes and links, worded more widely than the triage words. Erring toward private only
 # means a person writes that reply themselves.
+_GAP = r"[\s-]*"
+_DIGITS = r"(?<!\d)(?:\d{4,8}|\d{3}[ -]\d{3})(?!\d)"
 SIGN_IN = re.compile(
-    r"(?is)\b(?:(?:log[- ]?in|sign[- ]?in|access|confirmation|verification|security|authentication) (?:code|link)"
-    r"|passcode|one[- ]time|otp|magic link|password|sign in to|log in to)\b"
-    r"|\bcode\b\D{0,20}\b\d{4,8}\b|\b\d{4,8}\b\D{0,20}\bcode\b"
+    rf"(?i)\b(?:(?:log{_GAP}in|sign{_GAP}in|access|confirmation|verification|security|authentication){_GAP}(?:code|link)"
+    rf"|pass{_GAP}code|one{_GAP}time|otp|magic{_GAP}link|pass{_GAP}word|sign{_GAP}in{_GAP}to|log{_GAP}in{_GAP}to)\b"
+    rf"|\bcode\b\D{{0,20}}{_DIGITS}|{_DIGITS}\D{{0,20}}\bcode\b"
     r"|https?://\S*(?:reset|verify|token|magic)\S*")
+
+
+def signs_in(mail: Mail) -> bool:
+    """Matched the way the triage words are: invisible characters gone, whitespace flattened,
+    and blank fillers read both as nothing and as a space."""
+    raw = f"{mail.subject}\n{mail.body}"
+    return any(SIGN_IN.search(re.sub(r"\s+", " ", fold(raw, blank))) for blank in ("", " "))
+
+
 YES, FORWARD = "white_check_mark", "arrow_right"
 ROUTE = {"pastoral": "elders", "leadership": "elders", "government": "elders", "help": "deacons",
          "building": "building", "bill": "treasurer"}
@@ -129,7 +140,7 @@ def _safe(text: str) -> str:
 def is_private(kind: str, mail: Mail, rules: Rules) -> bool:
     """By category, or by any private category's words: a money request that also mentions a
     lawsuit is filed under one and is still private."""
-    return kind in PRIVATE or bool(SIGN_IN.search(f"{mail.subject}\n{mail.body}")) or any(
+    return kind in PRIVATE or signs_in(mail) or any(
         mentions_any(mail, k, KEYWORDS[k] + tuple(rules.keywords.get(k, ()))) for k in PRIVATE)
 
 
