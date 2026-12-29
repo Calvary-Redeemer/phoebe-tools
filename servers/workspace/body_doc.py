@@ -13,7 +13,10 @@ from __future__ import annotations
 import os
 import sys
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from servers.workspace import body_mail
 
 from servers.workspace.client import GoogleClient, WorkspaceError
 from servers.workspace.config import load_config
@@ -76,6 +79,17 @@ def make(drive: Drive, today: date, events: list[dict], pco: dict, cfc: dict | N
     return "\n".join(lines)
 
 
+def _watched(drive: Drive, post: str, now: datetime) -> bool:
+    """Post it herself and watch for the ✅ that asks for a Mailchimp draft, when that is on."""
+    week = (now.date() - timedelta(days=(now.weekday() - 3) % 7)).isoformat()
+    state = os.environ.get("PHOEBE_STATE_DIR")
+    try:
+        docs = drive.find(role="body_draft", week=week)
+    except RuntimeError:
+        return False
+    return bool(state) and body_mail.post_for_draft(post, docs[0] if docs else None, week, Path(state), now)
+
+
 def main() -> int:
     try:
         now = datetime.now(ZONE)
@@ -91,8 +105,11 @@ def main() -> int:
             events, problems = [], problems + [f"The Google calendar wasn't read ({exc})"]
         if not events and not pco["events"] and problems:
             raise WorkspaceError("neither calendar could be read")
-        print(make(Drive(google), now.date(), text.merge(events, pco["events"]), pco,
-                   (saved or {}).get("email"), problems, os.environ.get("BODY_SHARE_WITH", "").strip()))
+        drive = Drive(google)
+        post = make(drive, now.date(), text.merge(events, pco["events"]), pco,
+                    (saved or {}).get("email"), problems, os.environ.get("BODY_SHARE_WITH", "").strip())
+        if not _watched(drive, post, now):
+            print(post)
     except Exception as exc:
         safe = isinstance(exc, RuntimeError)
         print(f"⚠️ The Life in the Body draft wasn't made: {exc if safe else type(exc).__name__}")
