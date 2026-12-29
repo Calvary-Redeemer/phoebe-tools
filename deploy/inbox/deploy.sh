@@ -22,18 +22,21 @@ sudo test -f "$H/secrets/gmail-send.token" || stop "secrets/gmail-send.token isn
 sudo grep -q '^desk:' "$H/data/phoebe-state/inbox.yaml" || stop "inbox.yaml has no desk: block."
 sudo grep -q '^OPENROUTER_API_KEY=' "$H/data/.env" || stop "data/.env has no OPENROUTER_API_KEY."
 sudo grep -q '^  kinds:' "$CONV" || stop "conventions.yaml has no approvals.kinds."
+# Everything written under data/ is written as the hermes user, inside the container: that user
+# owns the folder, so root writing there could be sent elsewhere by a symlink.
 for s in phoebe-job-c.sh phoebe-inbox-send.sh; do
-  sudo install -o hermes -g users -m 700 "$H/tools/deploy/inbox/$s" "$H/data/scripts/$s" || stop "could not install $s."
+  hx install -m 700 "/opt/tools/deploy/inbox/$s" "/opt/data/scripts/$s" || stop "could not install $s."
 done
 
 printf 'Type  proceed  to let a ✅ send info@ replies and forwards: '
 read -r answer
 [ "$answer" = proceed ] || stop "you didn't type proceed. Scripts are installed; sending is off."
+INCONV=/opt/data/phoebe-state/conventions.yaml
 if ! sudo grep -q '^    info_mail:' "$CONV"; then
-  sudo cp -p "$CONV" "$CONV.bak-before-info-desk"
-  sudo sed -i '/^  kinds:/a\    info_mail: true' "$CONV"
+  hx cp -p "$INCONV" "$INCONV.bak-before-info-desk" || stop "could not back up conventions.yaml."
+  hx sed -i '/^  kinds:/a\    info_mail: true' "$INCONV" || stop "could not turn sending on."
 else
-  sudo sed -i 's/^    info_mail:.*/    info_mail: true/' "$CONV"
+  hx sed -i 's/^    info_mail:.*/    info_mail: true/' "$INCONV" || stop "could not turn sending on."
 fi
 if ! hx hermes cron list 2>&1 | grep -qE "Name: +info-send( |\$)"; then
   hx hermes cron create '*/5 6-21 * * *' --name info-send --no-agent --script phoebe-inbox-send.sh \
