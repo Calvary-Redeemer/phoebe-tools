@@ -216,3 +216,10 @@ def test_private_words_keep_mail_from_the_model_whatever_its_category(tmp_path, 
 
     slack = run(tmp_path, raw(subject="Secretsubject", body=body), category, drafting=never)
     assert "Secretsubject" not in slack.posts[0][0]
+
+
+def test_the_youtube_footer_is_part_of_the_facts(tmp_path):
+    conventions = tmp_path / "conventions.yaml"
+    conventions.write_text("youtube:\n  footer: 1 Example Street\n")
+    assert desk.with_footer(DESK, conventions)["facts"] == "Sunday worship is at 10.\n1 Example Street"
+    assert desk.with_footer(DESK, tmp_path / "missing")["facts"] == "Sunday worship is at 10."

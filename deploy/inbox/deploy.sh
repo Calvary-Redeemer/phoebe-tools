@@ -28,6 +28,10 @@ for s in phoebe-job-c.sh phoebe-inbox-send.sh; do
   hx install -m 700 "/opt/tools/deploy/inbox/$s" "/opt/data/scripts/$s" || stop "could not install $s."
 done
 
+printf '\nDrafts may state these facts. Check that the two parts agree:\n'
+sudo sed -n '/^  facts:/,/^  [a-z_]*:/p' "$H/data/phoebe-state/inbox.yaml"
+sudo sed -n '/^youtube:/,/^[a-z]/p' "$CONV" | sed -n '/footer:/,$p'
+
 printf 'Type  proceed  to let a ✅ send info@ replies and forwards: '
 read -r answer
 [ "$answer" = proceed ] || stop "you didn't type proceed. Scripts are installed; sending is off."

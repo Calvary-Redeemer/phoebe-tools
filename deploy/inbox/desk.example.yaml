@@ -6,9 +6,9 @@ desk:
   send_as: "info@redeemercolorado.com"
   signature: "Calvary Redeemer"
   # Everything a drafted reply may state as fact. Anything else: "someone will follow up".
+  # The YouTube footer in conventions.yaml (address, links) is added to these automatically.
   facts: |
-    Sunday worship is at ...
-    We meet at ...
+    Sunday School (E4:12) is at 9:30 AM and the morning service is at 10:30 AM.
     Our website is redeemercolorado.com
   forward:                                # who gets what; a group left out is never offered
     elders: ["pastor@example.org"]        # pastoral, legal and government mail

@@ -31,6 +31,8 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from servers.gmail import drafter
 from servers.gmail.client import GmailClient, GmailError
 from servers.gmail.send import GmailSender, NotSent
@@ -68,6 +70,16 @@ def settings_for(settings: dict[str, Any]) -> dict[str, Any] | None:
     if not ADDRESS.match(str(desk["send_as"])):
         raise ValueError("inbox.yaml: desk.send_as is not an email address")
     return {**desk, "forward": forward, "route": {**ROUTE, **(desk.get("route") or {})}}
+
+
+def with_footer(desk: dict[str, Any], conventions: Path) -> dict[str, Any]:
+    """Add the approved YouTube footer (times, address, sermon link) to what a draft may state,
+    so it is kept in one place."""
+    try:
+        footer = str(((yaml.safe_load(conventions.read_text()) or {}).get("youtube") or {}).get("footer") or "")
+    except (OSError, yaml.YAMLError, AttributeError):
+        footer = ""
+    return {**desk, "facts": "\n".join(t.strip() for t in (str(desk.get("facts") or ""), footer) if t.strip())}
 
 
 def folder(state: Path, name: str) -> Path:

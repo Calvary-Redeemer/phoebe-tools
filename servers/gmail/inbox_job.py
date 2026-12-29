@@ -136,6 +136,7 @@ def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | N
     desk = info_desk.settings_for(settings)
     if desk:
         config = approvals.load_config(state / "conventions.yaml")
+        desk = info_desk.with_footer(desk, state / "conventions.yaml")
         info_desk.propose(desk_mail, state, now, desk, rules, mentions, config=config,
                           slack=DeskSlack.from_env(), key=info_desk.model_key())   # raises: tried again
         text = None
