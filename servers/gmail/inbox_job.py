@@ -21,10 +21,12 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from servers.gmail import desk as info_desk
 from servers.gmail.client import GmailClient
 from servers.gmail.triage import CATEGORIES, QUIET, Rules, classify, read_message
 from servers.gmail.summarize import summarize
-from shared import inbox_feed, inbox_report
+from shared import approvals, inbox_feed, inbox_report
+from shared.desk_slack import DeskSlack
 
 GROUP = ("info@redeemercolorado.com", "info@redeemer.faith")
 FIRST_RUN_DAYS = 2
@@ -114,20 +116,30 @@ def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | N
     days = counts_days or (FIRST_RUN_DAYS if seen is None else LOOK_BACK_DAYS)
     known = set(seen or [])
     new = [i for i in client.list_ids(query(addresses, days)) if i not in known]
-    found, mails = [], []
+    found, mails, desk_mail = [], [], []
     for message_id in reversed(new):              # oldest first
         raw = client.message(message_id)          # a failed read stops the run; it is tried again
         try:
             mail = read_message(raw)
             found.append((classify(mail, rules), mail.message_id, mail.arrived))
             mails.append((found[-1][0], mail))
+            headers = {h.get("name", "").lower() for h in (raw.get("payload") or {}).get("headers") or []}
+            bulk = "list-unsubscribe" in headers or "CATEGORY_PROMOTIONS" in mail.labels
+            desk_mail.append((message_id, str(raw.get("threadId") or ""), found[-1][0], mail, bulk))
         except Exception:                          # one odd message must not block all the others
             found.append(("look", "", None))
             mails.append(("look", None))
+            desk_mail.append((message_id, "", "look", None, False))
     if counts_days:
         return inbox_report.counts(found)
     mentions = {str(k): str(v) for k, v in (settings.get("mentions") or {}).items()}
-    if webhook and settings.get("summary_model"):
+    desk = info_desk.settings_for(settings)
+    if desk:
+        config = approvals.load_config(state / "conventions.yaml")
+        info_desk.propose(desk_mail, state, now, desk, rules, mentions, config=config,
+                          slack=DeskSlack.from_env(), key=info_desk.model_key())   # raises: tried again
+        text = None
+    elif webhook and settings.get("summary_model"):
         feed = inbox_feed.post(feed_items(mails, settings, rules), now, mentions, rules)
         if feed:
             inbox_feed.send(webhook, feed)        # raises, so unsent mail is tried again

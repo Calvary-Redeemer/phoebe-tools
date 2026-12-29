@@ -4,7 +4,7 @@ Auth: the token minted by mint_token.py for phoebe-bot@ with gmail.readonly only
 
 Guard rails, enforced here:
 - The only data method is `get`. The single POST goes to Google's token endpoint.
-- Requests go only to phoebe-bot@'s own message list and messages.
+- Requests go only to phoebe-bot@'s own message list, messages, and send-as addresses.
 - A token that carries any scope beyond gmail.readonly is refused.
 - Error messages never include mail content, addresses, or credentials.
 
@@ -12,6 +12,7 @@ Nothing here is an MCP tool: mail content is never handed to the AI model.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import time
@@ -22,6 +23,7 @@ import httpx
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 MESSAGES_API = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+SEND_AS_API = "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs"
 ALLOWED_SCOPES = frozenset({"https://www.googleapis.com/auth/gmail.readonly"})
 TOKEN_FILE_VAR = "GMAIL_TOKEN_FILE"
 USER_AGENT = "phoebe-tools (Calvary Redeemer church admin agent)"
@@ -139,6 +141,21 @@ class GmailClient:
         if self._reads > BURST_READS:
             self._sleep(SECONDS_PER_READ)
         return self._get(f"{MESSAGES_API}/{message_id}", {"format": "full"})
+
+    def raw_message(self, message_id: str) -> bytes:
+        """The whole message as it arrived, to attach to a forward."""
+        if not message_id.isalnum():
+            raise GmailError("Gmail returned a message ID in an unexpected form.")
+        data = self._get(f"{MESSAGES_API}/{message_id}", {"format": "raw"}).get("raw", "")
+        return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+
+    def can_send_as(self, address: str) -> bool:
+        """Whether Gmail lets this account send From `address`. Otherwise Gmail silently
+        swaps in phoebe-bot@, so a reply must not be sent."""
+        for entry in self._get(SEND_AS_API, {}).get("sendAs") or []:
+            if str(entry.get("sendAsEmail", "")).lower() == address.lower():
+                return entry.get("isPrimary") or entry.get("verificationStatus") == "accepted"
+        return False
 
     def close(self) -> None:
         self._http.close()
