@@ -25,6 +25,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.message import EmailMessage
@@ -65,7 +66,8 @@ SIGN_IN = re.compile(
 def signs_in(mail: Mail) -> bool:
     """Matched the way the triage words are: invisible characters gone, whitespace flattened,
     and blank fillers read both as nothing and as a space."""
-    raw = f"{mail.subject}\n{mail.body}"
+    raw = "".join("-" if c == "\u2212" or unicodedata.category(c) == "Pd" else c
+                  for c in f"{mail.subject}\n{mail.body}")          # every kind of dash
     return any(SIGN_IN.search(re.sub(r"\s+", " ", fold(raw, blank))) for blank in ("", " "))
 
 

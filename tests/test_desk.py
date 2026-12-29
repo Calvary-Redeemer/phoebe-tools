@@ -230,6 +230,7 @@ def test_the_youtube_footer_is_part_of_the_facts(tmp_path):
 
 @pytest.mark.parametrize("body", ["Your login\ncode is below", "Your pass word is new", "Your pass\u200bword is new",
                                   "Your one\u00a0time key", "Your sign\u3164in link", "Use 448-812 as your code",
-                                  "code: 448 812"])
+                                  "code: 448 812", "Use 448\u2010812 as your code", "code 448\u2013812",
+                                  "Your one\u2011time key", "Your sign\u2212in link"])
 def test_sign_in_words_are_found_however_they_are_split(body):
     assert desk.signs_in(read_message(raw(body=body)))
