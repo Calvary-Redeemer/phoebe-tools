@@ -30,6 +30,7 @@ from servers.sermonaudio.client import SermonAudioClient, SermonAudioError
 from servers.sermonaudio.fixes import FixError, apply_fixes
 from shared.cache import CacheError, read_json, write_json
 from shared.listing_report import render
+from shared.safe_text import scrub
 
 mcp = FastMCP(
     "sermonaudio",
@@ -162,7 +163,7 @@ def apply_listing_fixes() -> dict:
     out = {"sunday": check.get("sunday"), "fixed": []}
     fixes = check.get("fixes") or []
     if check.get("unreadable") or not check.get("listing") or not fixes or check.get("fix_listings") is not True:
-        return {**out, "report": check.get("report") or render(check)}      # nothing to change, or fixing is off
+        return {**out, "report": scrub(check.get("report") or render(check))}      # nothing to change, or fixing is off
 
     saved, _ = read_json(LISTINGS_FILE, what="SermonAudio's listings", rerun="get_latest_sermons", now=now)
     known = {_loose(s.get("speaker")) for s in (saved or {}).get("sermons") or [] if s.get("speaker")}
@@ -178,7 +179,7 @@ def apply_listing_fixes() -> dict:
               for m in done["problems"]]
     result = {**check, "fixes": done["applied"], "findings": (check.get("findings") or []) + notes}
     return {**out, "fixed": done["applied"], "skipped": done["skipped"], "problems": done["problems"],
-            "report": render(result, done=True, listing=listing)}
+            "report": scrub(render(result, done=True, listing=listing))}
 
 
 if __name__ == "__main__":

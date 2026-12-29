@@ -26,6 +26,7 @@ import httpx
 from servers.workspace.client import GoogleClient, WorkspaceError
 from shared import reading_doc_text as text
 from shared.cache import STATE_DIR_VAR, read_json
+from shared.safe_text import scrub
 
 FILES = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -163,7 +164,7 @@ def main() -> int:
         if reading is None:
             raise WorkspaceError(reason)
         share_with = os.environ.get(SHARE_VAR, "").strip()
-        print(make(Drive(GoogleClient.from_env()), reading, share_with))
+        print(scrub(make(Drive(GoogleClient.from_env()), reading, share_with)))
     except Exception as exc:
         safe = isinstance(exc, RuntimeError)
         print(f"⚠️ The scripture reading doc wasn't made: {exc if safe else type(exc).__name__}")

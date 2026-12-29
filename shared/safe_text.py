@@ -11,7 +11,9 @@ import unicodedata
 
 ALLOWED = " ,.'’&()-?"
 # Spaced out, odd-cased or with a full-width colon. Used on a whole post as a last check.
-_MEDIA = re.compile(r"(?i)m[\W_]*e[\W_]*d[\W_]*i[\W_]*a(\s*)[:︓﹕：]")
+# The second group is every colon that follows: taking only one off "MEDIA::" would leave a marker.
+_MEDIA = re.compile(r"(?i)(m[\W_]*e[\W_]*d[\W_]*i[\W_]*a)((?:[\s\u200b-\u200f\u2060\ufeff]*[:︓﹕：])+)")
+_COLON = re.compile("[:︓﹕：]")
 
 
 # Other characters that show nothing and so can split a word (joiners, variation selectors).
@@ -40,5 +42,5 @@ def plain(text: str, limit: int) -> str:
 
 
 def scrub(post: str) -> str:
-    """Take the colon off any "media:" in a finished post, however it is spelled."""
-    return _MEDIA.sub(lambda m: m.group(0)[:-1], post)
+    """Take the colons off any "media:" in a finished post, however it is spelled."""
+    return _MEDIA.sub(lambda m: m.group(1) + _COLON.sub("", m.group(2)), post)

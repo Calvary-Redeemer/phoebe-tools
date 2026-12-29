@@ -16,6 +16,7 @@ from servers.pco.client import PCOClient
 from servers.pco.conventions import load_conventions
 from servers.pco.people import find_problems, read_people
 from shared import cache, people_report
+from shared.safe_text import scrub
 
 
 def run(counts: bool = False, *, client: PCOClient | None = None, now: datetime | None = None) -> str:
@@ -40,7 +41,7 @@ def main(argv: list[str]) -> int:
         print("usage: python -m servers.pco.people_job [--counts]", file=sys.stderr)
         return 2
     try:
-        print(run(counts=bool(argv)))
+        print(scrub(run(counts=bool(argv))))         # it names people as Planning Center has them
     except Exception as exc:
         # Only the messages this code writes are safe to post; anything else could carry data.
         safe = isinstance(exc, RuntimeError)

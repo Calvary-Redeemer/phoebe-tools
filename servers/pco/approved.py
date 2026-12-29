@@ -24,6 +24,7 @@ from servers.pco.client import PCOClient, PCOError
 from servers.pco.conventions import Conventions
 from servers.pco.readiness import plan_date
 from shared import approvals
+from shared.safe_text import scrub
 
 SYSTEM = "pco"
 _ID = re.compile(r"^\d+$")
@@ -134,4 +135,4 @@ def apply_approved(client_factory, conventions_loader, now: datetime, config: ap
     approvals.read_ledger()                 # an unreadable record stops everything before a change
     conv, client = conventions_loader(), client_factory()
     today = now.astimezone(conv.zone).date()
-    return [apply_one(proposal, client, conv, today, now) for proposal in ready]
+    return [scrub(apply_one(proposal, client, conv, today, now)) for proposal in ready]

@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from shared import approvals, website
+from shared.safe_text import scrub
 
 _FIELD_NAMES = {"slides_sunday": "the slides link on This Sunday", "slides_sermons": "the slides link on Sermons",
                 "heading": "the questions heading", "questions": "the questions"}
@@ -212,9 +213,10 @@ def main(argv: list[str]) -> int:
         lines = results(now) + intake(now, approvals.load_config(), remind="--remind" in argv)
         prune_silent_runs(now, Path("/opt/data/cron/output"))
         if lines:
-            print("\n".join(lines))
+            # File names and questions are outside text, and Hermes uploads any file a "MEDIA:" names.
+            print(scrub("\n".join(lines)))
     except Exception as exc:
-        print(f"{type(exc).__name__}: {_safe(exc)}", file=sys.stderr)
+        print(scrub(f"{type(exc).__name__}: {_safe(exc)}"), file=sys.stderr)
         return 1
     return 0
 
