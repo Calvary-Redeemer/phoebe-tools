@@ -1,0 +1,19 @@
+# Add this block to /volume2/docker/hermes/data/phoebe-state/inbox.yaml on the NAS, filled in.
+# Real addresses stay on the NAS; this repo is public.
+desk:
+  channel: "C0000000000"                  # the private info@ channel; invite @phoebe-bot to it
+  model: "anthropic/claude-haiku-5.5"     # as Hermes names it on OpenRouter
+  send_as: "info@redeemercolorado.com"
+  signature: "Calvary Redeemer"
+  # Everything a drafted reply may state as fact. Anything else: "someone will follow up".
+  # The YouTube footer in conventions.yaml (address, links) is added to these automatically.
+  facts: |
+    Sunday School (E4:12) is at 9:30 AM and the morning service is at 10:30 AM.
+    Our website is redeemercolorado.com
+  forward:                                # who gets what; a group left out is never offered
+    elders: ["pastor@example.org"]        # pastoral, legal and government mail
+    deacons: ["deacon@example.org"]       # requests for financial help
+    building: ["building@example.org"]    # building use
+    treasurer: ["treasurer@example.org"]  # bills
+  # guidance:                             # how to answer a kind of mail, if the default is wrong
+  #   vendor: "Thank them and say we aren't looking for new services."
