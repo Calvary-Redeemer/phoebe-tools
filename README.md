@@ -49,3 +49,12 @@ See [`docs/deploy-on-nas.md`](docs/deploy-on-nas.md).
 
 `docs/` holds Planning Center's getting-started notes and the Services API (2018-11-01)
 resource index and OpenAPI spec.
+
+## Join and end dates (People)
+
+With `approvals.kinds.member_date: true`, the Monday People post says how to fill a date: reply in
+its thread with `Joined: Ann Example 3/14/2019` or `Ended: Bob Sample 5/1/2024`, and an approver
+✅s the reply. `servers/pco/people_dates.py` fills only blank fields, and only for people the check
+shows as missing that date. Phoebe needs to be an Editor in Planning Center People. Turn on with
+`deploy/people/deploy.sh`.
+

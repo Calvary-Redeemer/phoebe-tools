@@ -6,16 +6,19 @@
 Runs from a Hermes "--no-agent" job, so what it prints is the Slack post and no AI sees it.
 It always prints something: a ⚠️ line when the check can't run. Needs PCO_ENV_FILE,
 PCO_CONVENTIONS_FILE, and PHOEBE_STATE_DIR. It only reads from Planning Center.
+With approvals.kinds.member_date on, she posts it herself and watches its thread (people_dates.py).
 """
 from __future__ import annotations
 
 import sys
 from datetime import datetime, timezone
 
+from servers.pco import people_dates
 from servers.pco.client import PCOClient
 from servers.pco.conventions import load_conventions
 from servers.pco.people import find_problems, read_people
-from shared import cache, people_report
+from shared import approvals, cache, people_report
+from shared.desk_slack import DeskSlack
 from shared.safe_text import scrub
 
 
@@ -36,12 +39,32 @@ def run(counts: bool = False, *, client: PCOClient | None = None, now: datetime 
     return post
 
 
+def post_for_dates(post: str, *, slack: DeskSlack | None = None, now: datetime | None = None) -> bool:
+    """With dates turned on, Phoebe posts this herself so she knows which thread to watch.
+    False means it wasn't posted and the caller should print it as before."""
+    try:
+        config = approvals.load_config()
+        if not config.allows(people_dates.KIND) or not post.startswith("*People records"):
+            return False
+        state = cache.cache_path(people_report.STATE_FILE).parent.parent
+        ts = (slack or DeskSlack.from_env()).post(config.channel, scrub(f"{post}\n{people_dates.HOW}"))
+    except Exception:
+        return False
+    try:
+        people_dates.remember(state, config.channel, ts, now or datetime.now(timezone.utc))
+    except OSError:
+        print("⚠️ I posted the People list but can't watch its thread for dates.")
+    return True
+
+
 def main(argv: list[str]) -> int:
     if argv not in ([], ["--counts"]):
         print("usage: python -m servers.pco.people_job [--counts]", file=sys.stderr)
         return 2
     try:
-        print(scrub(run(counts=bool(argv))))         # it names people as Planning Center has them
+        post = run(counts=bool(argv))
+        if argv or not post_for_dates(post):
+            print(scrub(post))                       # it names people as Planning Center has them
     except Exception as exc:
         # Only the messages this code writes are safe to post; anything else could carry data.
         safe = isinstance(exc, RuntimeError)

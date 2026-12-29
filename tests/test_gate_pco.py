@@ -85,10 +85,11 @@ def test_a_refused_write_reads_plainly_and_is_not_retried(status, complaint):
 def test_no_other_write_can_leave_the_client():
     source = inspect.getsource(pco_client_module)
     assert source.count("self._http.patch(") == 1                       # set_item_title, and only there
-    for call in ("self._http.post(", "self._http.put(", "self._http.delete(", "self._http.request(", "self._http.send("):
+    assert source.count("self._http.post(") == 1                        # add_field_date, and only there
+    for call in ("self._http.put(", "self._http.delete(", "self._http.request(", "self._http.send("):
         assert call not in source
     public = sorted(n for n in vars(PCOClient) if not n.startswith("_"))
-    assert public == ["close", "from_env", "get", "get_all", "set_item_title"]
+    assert public == ["add_field_date", "close", "from_env", "get", "get_all", "set_item_title"]
 
 
 # ---- the check proposes it ----

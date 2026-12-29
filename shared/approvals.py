@@ -60,6 +60,7 @@ _SLACK_ID = re.compile(r"^[UWB][A-Z0-9]{6,}$")
 _POST_EARLY, _POST_LATE = timedelta(minutes=2), timedelta(minutes=15)
 KINDS["website_sermon"] = "churchco"     # Job H: servers/churchco, run in its own container
 KINDS["info_mail"] = "gmail"             # info@ replies and forwards: servers/gmail/desk.py
+KINDS["member_date"] = "pco"             # join and end dates: servers/pco/people_dates.py
 
 
 class ApprovalError(RuntimeError):
