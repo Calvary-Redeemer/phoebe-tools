@@ -34,7 +34,8 @@ from typing import Any
 from servers.gmail import drafter
 from servers.gmail.client import GmailClient, GmailError
 from servers.gmail.send import GmailSender, NotSent
-from servers.gmail.triage import CATEGORIES, GROUP_DOMAINS, MACHINE, QUIET, Mail, Rules, mentions_any, read_message
+from servers.gmail.triage import (CATEGORIES, GROUP_DOMAINS, KEYWORDS, MACHINE, QUIET, Mail, Rules,
+                                  mentions_any, read_message)
 from shared import approvals, inbox_feed
 from shared.desk_slack import DeskSlack
 from shared.inbox_report import ADDRESS, SAFE_ID, when
@@ -44,8 +45,9 @@ from shared.secrets import require
 KIND = "info_mail"
 MAX_POSTS = 10
 DRAFT_SECONDS = 60      # Hermes may stop a script after two minutes; later mail is posted undrafted
-SNIPPET = 700
-PRIVATE = ("pastoral", "leadership")            # never sent to the model, never quoted in the post
+# Never sent to the model, and no subject or summary in the post. "account" mail holds sign-in
+# codes and reset links.
+PRIVATE = ("pastoral", "leadership", "account")
 NO_REPLY = ("bill", "account", "government", "voicemail", "spam", "service", "automated", "cfc")
 YES, FORWARD = "white_check_mark", "arrow_right"
 ROUTE = {"pastoral": "elders", "leadership": "elders", "government": "elders", "help": "deacons",
@@ -105,6 +107,13 @@ def _safe(text: str) -> str:
     return scrub(text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
+def is_private(kind: str, mail: Mail, rules: Rules) -> bool:
+    """By category, or by any private category's words: a money request that also mentions a
+    lawsuit is filed under one and is still private."""
+    return kind in PRIVATE or any(
+        mentions_any(mail, k, KEYWORDS[k] + tuple(rules.keywords.get(k, ()))) for k in PRIVATE)
+
+
 def _quote(text: str) -> str:
     return "\n".join(f"> {line}" for line in _safe(text).splitlines())
 
@@ -126,7 +135,8 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
     group = desk["route"].get(kind, "")
     name = plain(mail.name, 40) or "Someone"
     summary, reply = "", ""
-    if not scam and kind not in PRIVATE and kind != "voicemail":
+    private = is_private(kind, mail, rules)
+    if not scam and not private and kind != "voicemail":
         answer = drafting(category=kind, name=first_name(mail.name), subject=mail.subject, body=mail.body,
                           facts=str(desk.get("facts") or ""), guidance=str((desk.get("guidance") or {}).get(kind, "")),
                           groups=list(forward), model=str(desk["model"]), key=key)
@@ -145,11 +155,10 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
              f"*{CATEGORIES[kind]}*" + (f" {mentions[kind]}" if mentions.get(kind) else "")]
     if scam:
         lines.append("⚠️ *Be careful, this may be a scam.* Don't pay or click until someone has checked.")
-    if kind not in PRIVATE:
+    # Never the sender's own text: a reply in this thread hands the post to Phoebe's chat AI,
+    # which has tools, so a stranger's words could steer it.
+    if not private:
         lines.append(f"Subject: {_safe(plain(mail.subject, 100)) or '(none)'}")
-        excerpt = " ".join(mail.body.split())[:SNIPPET]
-        if excerpt:
-            lines.append(_quote(excerpt))
         if summary:
             lines.append(_safe(summary))
     claimed_differs = to and mail.claimed and to != mail.claimed and category != "contact_form"
@@ -239,6 +248,8 @@ def decide(messages: list[dict], item: dict, config: approvals.Config) -> dict |
     for message in replies:                              # the newest approved wording wins
         match = re.match(r"(?is)^\s*\*?reply:\*?\s*(.+)$", str(message.get("text") or ""))
         if match and approvers(message, YES):
+            if message.get("edited"):       # it may not say what it said when it was approved
+                return {"edited": str(message.get("ts"))}
             own = (_unslack(match.group(1)).strip(), approvers(message, YES)[0])
     group = item.get("group", "")
     if own:                  # someone chose their own words, so the draft must not go instead
@@ -322,6 +333,12 @@ def apply(state: Path, now: datetime, desk: dict, config: approvals.Config, slac
                 path.unlink()
                 continue
             choice = decide(slack.thread(item["channel"], item["ts"]), item, config)
+            if choice and choice.get("edited"):
+                if item.get("warned") != choice["edited"]:
+                    slack.post(item["channel"], "*Not sent*: that `Reply:` message was edited. Post it again "
+                                                "as a new message and ✅ that one.", item["ts"])
+                    _save(path, {**item, "warned": choice["edited"]})
+                continue
             if not choice or not (choice["reply"] or choice["forward"]):
                 continue
             # Recorded as done before anything is sent: a crash must never send twice.
