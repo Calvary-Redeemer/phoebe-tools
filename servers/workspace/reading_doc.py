@@ -20,6 +20,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -94,6 +95,17 @@ class Drive:
                           params={"uploadType": "multipart", "fields": "id,webViewLink"},
                           headers={"Content-Type": f"multipart/related; boundary={boundary}"},
                           content=body.encode())
+
+    def export_html(self, file_id: str) -> str:
+        """One of Phoebe's own docs as it reads now."""
+        try:
+            resp = self._http.get(f"{FILES}/{quote(file_id, safe='')}/export", params={"mimeType": "text/html"},
+                                  headers={"Authorization": f"Bearer {self._google._token()}"})
+        except httpx.HTTPError as exc:
+            raise WorkspaceError(f"Could not reach Google Drive while reading the doc: {type(exc).__name__}") from exc
+        if resp.status_code >= 400:
+            raise WorkspaceError(f"Google Drive returned HTTP {resp.status_code} while reading the doc.")
+        return resp.text
 
     def rewrite_log(self, file_id: str, html: str) -> None:
         self._send("PATCH", f"{UPLOAD}/{file_id}", "updating the log", params={"uploadType": "media"},
