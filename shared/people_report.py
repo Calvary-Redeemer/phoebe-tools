@@ -1,13 +1,15 @@
 """The words of the weekly People data post (Job G), and what it remembers between weeks.
 
+Each line says what to do. A week lists only what is new since the last post; the first post of
+a month also lists the older items still open, so an unchanged backlog is not repeated weekly.
+
 With show_names false (the default) no name is printed: each profile is a numbered link into
 Planning Center. That matters because a reply in the post's Slack thread hands the whole post
 to the AI model.
 
-    *People data · Mon Jan 11*
-    Each number opens that profile in Planning Center.
-    • Likely duplicates: 1 pair: 1 + 2
-    • Members with no join date: 3 (1 new): 3, 4, 5
+    *People records · Mon Jan 11*
+    Each number opens that profile in Planning Center People.
+    • Add "Date Joined" (Membership Attributes tab): 1, 2
 
 The saved file (cache/people_report.json) holds Planning Center person IDs and nothing else.
 """
@@ -25,8 +27,18 @@ STATE_FILE = "people_report.json"
 PROFILE_URL = "https://people.planningcenteronline.com/people/AC"
 LABELS = {"duplicates": "Likely duplicates", "no_join_date": "Members with no join date",
           "no_end_date": "Former members with no end date", "no_household": "Members not in a household",
-          "new_profiles": "New profiles this week"}
-ALL_CLEAR = "✅ People data: nothing to fix. No new profiles this week."
+          "new_profiles": "New profiles this week"}                     # the --counts wording
+ALL_CLEAR = "✅ People records: nothing to fix."
+
+
+def actions(rules: PeopleRules) -> dict[str, str]:
+    """What the post asks someone to do about each check."""
+    tab = f"({rules.field_tab} tab)"
+    return {"duplicates": "Merge each pair, if it is one person",
+            "no_join_date": f'Add "{rules.join_date_field}" {tab}',
+            "no_end_date": f'Add "{rules.end_date_field}" {tab}',
+            "no_household": "Add to a household",
+            "new_profiles": "New this week, check membership and household"}
 
 
 def keys(problems: Problems) -> dict[str, list]:
@@ -62,38 +74,38 @@ def render(problems: Problems, rules: PeopleRules, now: datetime, previous: dict
         return f"<{PROFILE_URL}{person.id}|{label}>"
 
     now_keys = keys(problems)
+    if not any(now_keys.values()):
+        return ALL_CLEAR
+    # The job runs on Mondays, so day 1 to 7 is the month's first post.
+    monthly = previous is None or now.day <= 7
     lines = []
-    for check in CHECKS:
+    for check, action in actions(rules).items():
         found = list(zip(now_keys[check], getattr(problems, check)))
+        if previous is not None and check != "new_profiles":
+            new = [(k, i) for k, i in found if k not in previous[check]]
+            found = new + [(k, i) for k, i in found if (k, i) not in new] if monthly else new
         if not found:
             continue
-        total = len(found)
-        new = []
-        if previous is not None and check != "new_profiles":
-            new = [item for key, item in found if key not in previous[check]]
-            found = [(k, i) for k, i in found if i in new] + [(k, i) for k, i in found if i not in new]
         shown = found if check == "new_profiles" else found[:rules.per_line]
         if check == "duplicates":
             between = " / " if rules.show_names else " + "
             parts = [f"{link(a)}{between}{link(b)}" for _, (a, b) in shown]
-            count = f"{total} pair{'' if total == 1 else 's'}"
         elif check == "new_profiles":
             days = [p.created.astimezone(now.tzinfo) for _, p in shown]
             parts = [f"{link(p)} ({d:%b} {d.day})" for (_, p), d in zip(shown, days)]
-            count = str(total)
         else:
             parts = [link(p) for _, p in shown]
-            count = str(total)
-        if new:
-            count += f" ({len(new)} new)"
-        more = f", and {total - len(shown)} more" if total > len(shown) else ""
-        lines.append(f"• {LABELS[check]}: {count}: {', '.join(parts)}{more}")
+        more = f", and {len(found) - len(shown)} more after these" if len(found) > len(shown) else ""
+        lines.append(f"• {action}: {', '.join(parts)}{more}")
 
+    title = f"*People records · {now:%a %b} {now.day}*"
     if not lines:
-        return ALL_CLEAR
-    head = [f"*People data · {now:%a %b} {now.day}*"]
+        return f"{title}: nothing new to fix."
+    if monthly:
+        title += " · everything still open"
+    head = [title]
     if not rules.show_names:
-        head.append("Each number opens that profile in Planning Center.")
+        head.append("Each number opens that profile in Planning Center People.")
     return "\n".join(head + lines)
 
 

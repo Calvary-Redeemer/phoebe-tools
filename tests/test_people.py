@@ -105,13 +105,13 @@ def test_the_post_has_numbered_links_and_no_names():
     post = people_report.render(backlog(), RULES, NOW, None)
     url = people_report.PROFILE_URL
     assert post.splitlines() == [
-        "*People data · Mon Jan 11*",
-        "Each number opens that profile in Planning Center.",
-        f"• Likely duplicates: 1 pair: <{url}1|1> + <{url}2|2>",
-        f"• Members with no join date: 1: <{url}3|3>",
-        f"• Former members with no end date: 1: <{url}4|4>",
-        f"• Members not in a household: 1: <{url}3|3>",
-        f"• New profiles this week: 1: <{url}5|5> (Jan 9)",
+        "*People records · Mon Jan 11* · everything still open",
+        "Each number opens that profile in Planning Center People.",
+        f"• Merge each pair, if it is one person: <{url}1|1> + <{url}2|2>",
+        f'• Add "Date Joined" (Membership Attributes tab): <{url}3|3>',
+        f'• Add "Date Ended" (Membership Attributes tab): <{url}4|4>',
+        f"• Add to a household: <{url}3|3>",
+        f"• New this week, check membership and household: <{url}5|5> (Jan 9)",
     ]
     for name in ("Ann", "Bob", "Dan", "Eve", "Example", "Sample", "Newcomer"):
         assert name not in post
@@ -124,19 +124,32 @@ def test_names_show_only_when_switched_on_and_cannot_break_the_link():
     assert "Each number" not in post
 
 
-def test_new_since_last_week_is_counted_and_comes_first():
+def two_weeks():
     before = find(person(1, "Amy Sample", has_join_date=False))
     after = find(person(1, "Amy Sample", has_join_date=False), person(2, "Zoe Sample", has_join_date=False))
+    return before, after
+
+
+def test_a_later_week_lists_only_what_is_new():
+    before, after = two_weeks()
     post = people_report.render(after, NAMED, NOW, people_report.keys(before))
-    line = next(l for l in post.splitlines() if "join date" in l)
-    assert line.startswith("• Members with no join date: 2 (1 new): ")
-    assert line.index("Zoe Sample") < line.index("Amy Sample")
+    assert "Zoe Sample" in post and "Amy Sample" not in post and "still open" not in post
+    quiet = people_report.render(after, NAMED, NOW, people_report.keys(after))
+    assert quiet == "*People records · Mon Jan 11*: nothing new to fix."
+
+
+def test_the_first_post_of_a_month_lists_the_backlog_new_first():
+    before, after = two_weeks()
+    post = people_report.render(after, NAMED, datetime(2027, 2, 1, 16, 5, tzinfo=timezone.utc),
+                                people_report.keys(before))
+    assert post.splitlines()[0].endswith("everything still open")
+    assert post.index("Zoe Sample") < post.index("Amy Sample")
 
 
 def test_a_long_line_is_cut():
     many = [person(n, f"P{n} Sample", has_join_date=False) for n in range(1, 13)]
     post = people_report.render(find(*many), RULES, NOW, None)
-    assert "no join date: 12: " in post and post.splitlines()[-1].endswith(", and 4 more")
+    assert post.splitlines()[-1].endswith(", and 4 more after these")
 
 
 def test_all_clear():
@@ -225,8 +238,9 @@ def test_the_job_prints_saves_and_marks_nothing_new_the_second_week(tmp_path, mo
     counts = people_job.run(counts=True, client=fake_people(), now=NOW)
     assert "Likely duplicates: 1" in counts and not (state / "cache").exists()
     first = people_job.run(client=fake_people(), now=NOW)
-    assert "Likely duplicates: 1 pair" in first and "Example" not in first
-    assert "new)" not in people_job.run(client=fake_people(), now=NOW)
+    assert "Merge each pair" in first and "Example" not in first
+    later = people_job.run(client=fake_people(), now=NOW)
+    assert "Merge each pair" not in later
 
 
 def test_a_failure_prints_one_warning_line(monkeypatch, capsys):
