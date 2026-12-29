@@ -381,6 +381,44 @@ def song_quote_changes(sunday: date, detail: dict, conv: Conventions) -> list[di
     return changes
 
 
+# A title as the church writes it: 'Matthew 11.28-30: "Title"', 'Genesis 6:1-8 "Title"', or
+# 'Passage | Title'. A series label in front has already been dropped.
+_PLAN_HEADINGS = (re.compile(r'^(?P<passage>.*?\d[a-c]?)\s*[:|]?\s*["“](?P<title>[^"“”|]+)["”]$'),
+                  re.compile(r'^(?P<passage>[^|]*\d[a-c]?)\s*\|\s*(?P<title>[^|"“”]+)$'))
+BLANK_ITEMS = ("Scripture Reading", "Sermon")        # an item titled just this hasn't been filled in
+
+
+def plan_detail_changes(sunday: date, detail: dict, conv: Conventions, schedule_row: dict | None) -> list[dict]:
+    """Fill the blank "Sermon" and "Scripture Reading" items from the plan's title and its
+    Preacher, the way past weeks were written (the reading is the sermon passage). Only items
+    with nothing but their name are touched, and nothing when the schedule sheet disagrees."""
+    plan = detail.get("plan", {})
+    place = {"system": "pco", "service_type": str(plan.get("service_type_id") or ""), "plan": str(plan.get("id") or ""),
+             "sunday": sunday.isoformat(), "field": "title"}
+    heading = re.sub(r"(?i)^[a-z ]*week\s+\d+\s*:\s*", "", (drop_label(plan.get("title")) or "").strip())
+    found = next(filter(None, (p.match(heading) for p in _PLAN_HEADINGS)), None)
+    if not found or not _PCO_ID.match(place["service_type"]) or not _PCO_ID.match(place["plan"]):
+        return []
+    passage, title = with_colons(found["passage"].strip()), found["title"].strip()
+    sheet = schedule_row or {}
+    if not find_passage(passage) or (sheet.get("passage") and not _same_passage(sheet["passage"], passage)):
+        return []
+    people = _people(detail, conv.preacher_position)
+    preachers = people["confirmed"] + people["unconfirmed"]
+    named = sheet.get("preachers") or []
+    agreed = len(preachers) == 1 and (not named or any(
+        preacher_matches(n, preachers[0], conv.preacher_aliases) for n in named))
+    new = {"Scripture Reading": f"Scripture Reading: {passage}",
+           "Sermon": f"Sermon: {passage} | {title} | {everyday_name(preachers[0], conv)}" if agreed else None}
+    changes = []
+    for item in detail.get("items", []):
+        old = (item.get("title") or "").strip()
+        if (old in BLANK_ITEMS and new[old] and item.get("item_type") not in ("header", conv.song_item_type)
+                and _PCO_ID.match(str(item.get("id") or ""))):
+            changes.append({**place, "item": str(item["id"]), "old": old, "new": new[old]})
+    return changes
+
+
 def ask_line(proposal: dict, unquoted: int) -> str:
     """The line a person approves: what Phoebe will do, and the proposal's code."""
     changes = proposal["changes"]
@@ -429,6 +467,14 @@ def run_check(today: date, weeks: int, plans: dict[date, dict], conv: Convention
         proposal["code"] = propose(proposal["kind"], proposal["about"], changes) if propose else None
         if proposal["code"]:
             ask = ask_line(proposal, sum(1 for f in this_sunday if f.code == "song_title_unquoted"))
+    filled = None
+    blanks = plan_detail_changes(first, detail, conv, rows.get(first.isoformat())) if detail else []
+    if blanks and propose:
+        code = propose("plan_details", f"Sermon and reading for {first.isoformat()}", blanks)
+        if code:
+            filled = {"kind": "plan_details", "code": code, "changes": blanks}
+            line = f"✅ this post and I'll fill in: {' · '.join(c['new'] for c in blanks)}. ({code})"
+            ask = f"{ask}\n{line}" if ask else line
     result = {
         "sunday": first.isoformat(),
         "ready": detail is not None and not fixes and not any_empty,
@@ -440,6 +486,8 @@ def run_check(today: date, weeks: int, plans: dict[date, dict], conv: Convention
     }
     if proposal:
         result["proposal"] = proposal
+    if filled:
+        result["plan_details"] = filled
     return result
 
 

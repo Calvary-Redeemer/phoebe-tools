@@ -22,7 +22,7 @@ from datetime import date, datetime
 
 from servers.pco.client import PCOClient, PCOError
 from servers.pco.conventions import Conventions
-from servers.pco.readiness import plan_date
+from servers.pco.readiness import BLANK_ITEMS, plan_date
 from shared import approvals
 from shared.safe_text import scrub
 
@@ -40,13 +40,19 @@ def _checked(proposal: dict) -> tuple[str, str, str, list[dict]]:
     """(service type, plan, Sunday, changes), or Refused saying why this isn't that kind."""
     changes = proposal.get("changes") or []
     places = {(str(c.get("service_type") or ""), str(c.get("plan") or ""), str(c.get("sunday") or "")) for c in changes}
-    if proposal.get("kind") != "song_quotes" or len(places) != 1:
-        raise Refused("the approved change isn't song titles in one plan.")
+    kind = proposal.get("kind")
+    if kind not in ("song_quotes", "plan_details") or len(places) != 1:
+        raise Refused("the approved change isn't titles in one plan.")
     service_type, plan, sunday = places.pop()
     for change in changes:
         old, new = change.get("old"), change.get("new")
         if (change.get("field") != "title" or not all(_ID.match(str(v or "")) for v in (service_type, plan, change.get("item")))
-                or not isinstance(old, str) or not old.strip() or _ANY_QUOTE.search(old) or new != f"\"{old}\""):
+                or not isinstance(old, str) or not isinstance(new, str) or not old.strip()):
+            raise Refused("the approved change isn't a title in one plan.")
+        if kind == "plan_details":
+            if old not in BLANK_ITEMS or not new.startswith(f"{old}: ") or "\n" in new:
+                raise Refused("the approved change isn't a blank sermon or reading item being filled in.")
+        elif _ANY_QUOTE.search(old) or new != f"\"{old}\"":
             raise Refused("the approved change isn't a song title being put in quotes and nothing else.")
     return service_type, plan, sunday, changes
 
@@ -64,7 +70,8 @@ def _said(proposal: dict, applied: list[dict], notes: list[str], sunday: str) ->
     if not applied:
         return f"*Not done* ({code}): {' '.join(notes) or 'nothing was changed.'}"
     count = "a song title" if len(applied) == 1 else f"{len(applied)} song titles"
-    line = (f"*Done* ({code}, ✅ from <@{by}>): added quotes to {count} in the {_day(sunday)} plan: "
+    did = "filled in" if proposal.get("kind") == "plan_details" else f"added quotes to {count} in"
+    line = (f"*Done* ({code}, ✅ from <@{by}>): {did} the {_day(sunday)} plan: "
             + " · ".join(c["new"] for c in applied) + ".")
     return line + (f" Not done: {' '.join(notes)}" if notes else "")
 
@@ -98,8 +105,9 @@ def apply_one(proposal: dict, client: PCOClient, conv: Conventions, today: date,
         if current == change["new"]:
             applied.append(change)                      # already in place (an earlier run was cut short)
             continue
-        if before.get("item_type") != conv.song_item_type:
-            skipped.append(f"{change['old']} isn't a song item any more, so I left it.")
+        is_song = before.get("item_type") == conv.song_item_type
+        if is_song != (proposal.get("kind") == "song_quotes") or before.get("item_type") == "header":
+            skipped.append(f"{change['old']} isn't the kind of item it was, so I left it.")
             continue
         if current != change["old"]:
             skipped.append(f"{change['old']} was changed by someone after I proposed this, so I left it.")
