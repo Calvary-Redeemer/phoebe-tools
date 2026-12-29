@@ -58,3 +58,9 @@ its thread with `Joined: Ann Example 3/14/2019` or `Ended: Bob Sample 5/1/2024`,
 shows as missing that date. Phoebe needs to be an Editor in Planning Center People. Turn on with
 `deploy/people/deploy.sh`.
 
+
+## Mailchimp draft of Life in the Body
+
+With `approvals.kinds.mail_draft: true`, an approver ✅s the Thursday "Life in the Body draft" post
+once the doc is filled in, and Phoebe makes a Mailchimp **draft** from it. There is no send call;
+a person sends it in Mailchimp. Turn on with `deploy/mailchimp/deploy.sh`.
