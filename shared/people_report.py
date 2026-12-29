@@ -3,13 +3,12 @@
 Each line says what to do. A week lists only what is new since the last post; the first post of
 a month also lists the older items still open, so an unchanged backlog is not repeated weekly.
 
-With show_names false (the default) no name is printed: each profile is a numbered link into
-Planning Center. That matters because a reply in the post's Slack thread hands the whole post
-to the AI model.
+Profiles are shown by name, each a link into Planning Center. Brandon allowed names in this
+post on Dec 28, 2026, knowing that a reply in its Slack thread hands the post to the AI model.
+With show_names false each profile is a numbered link instead and no name is printed.
 
     *People records · Mon Jan 11*
-    Each number opens that profile in Planning Center People.
-    • Add "Date Joined" (Membership Attributes tab): 1, 2
+    • Add "Date Joined" (Membership Attributes tab): Ann Example, Bob Sample
 
 The saved file (cache/people_report.json) holds Planning Center person IDs and nothing else.
 """
@@ -21,7 +20,7 @@ from datetime import datetime
 
 from servers.pco.people import CHECKS, Person, Problems
 from servers.pco.conventions import PeopleRules
-from shared import cache
+from shared import cache, safe_text
 
 STATE_FILE = "people_report.json"
 PROFILE_URL = "https://people.planningcenteronline.com/people/AC"
@@ -62,8 +61,11 @@ def save(problems: Problems, now: datetime) -> None:
 
 
 def _plain(name: str) -> str:
-    """A name as it may sit inside a Slack link: nothing that could end the link or start another."""
-    return re.sub(r"\s+", " ", re.sub(r"[<>|\[\]`*]", " ", name)).strip() or "(no name)"
+    """A name as it may sit inside a Slack link: nothing that could end the link or start another,
+    make Hermes upload a file ("media:"), or read as a proposal code to the ✅ gate."""
+    name = safe_text.scrub(re.sub(r"[<>|\[\]`*]", " ", name))
+    name = re.sub(r"(?i)\bP-(?=[A-Z0-9]{4})", "P\u2011", name)
+    return re.sub(r"\s+", " ", name).strip() or "(no name)"
 
 
 def render(problems: Problems, rules: PeopleRules, now: datetime, previous: dict[str, list] | None) -> str:
