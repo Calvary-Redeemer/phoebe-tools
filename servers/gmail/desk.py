@@ -38,7 +38,7 @@ import yaml
 from servers.gmail import drafter
 from servers.gmail.client import GmailClient, GmailError
 from servers.gmail.send import GmailSender, NotSent
-from servers.gmail.triage import (CATEGORIES, GROUP_DOMAINS, KEYWORDS, MACHINE, QUIET, Mail, Rules,
+from servers.gmail.triage import (GROUP_DOMAINS, KEYWORDS, MACHINE, QUIET, Mail, Rules,
                                   classify, mentions_any, read_message)
 from shared import approvals, inbox_feed
 from shared.desk_slack import DeskSlack
@@ -52,6 +52,13 @@ DRAFT_SECONDS = 60      # Hermes may stop a script after two minutes; later mail
 # Never sent to the model, and no subject or summary in the post. "account" mail holds sign-in
 # codes and reset links.
 PRIVATE = ("pastoral", "leadership", "account")
+PRIVATE_SAYS = {
+    "pastoral": "This one is pastoral, so I haven't quoted it or passed it to the AI. Elders, please read it in info@ soon.",
+    "leadership": "This looks like one for the elders, so I haven't summarized it. Please read it in info@.",
+    "account": "It's a sign-in or security notice, so I haven't quoted it. If none of us just tried to sign in, "
+               "please check that account.",
+}
+MAX_REDRAFTS = 10
 NO_REPLY = ("bill", "account", "government", "voicemail", "spam", "service", "automated", "cfc")
 # Sign-in codes and links, worded more widely than the triage words. Erring toward private only
 # means a person writes that reply themselves.
@@ -64,12 +71,21 @@ SIGN_IN = re.compile(
     r"|https?://\S*(?:reset|verify|token|magic)\S*")
 
 
-def signs_in(mail: Mail) -> bool:
+# Mail that holds an actual code or reset link. It is never sent to the model at all. Mail that
+# only says "log in to see it" is, with its links and anything code-like taken out.
+HOLDS_CODE = re.compile(
+    rf"(?i)\b(?:(?:log{_GAP}in|sign{_GAP}in|access|confirmation|verification|security|authentication){_GAP}(?:code|link)"
+    rf"|pass{_GAP}code|one{_GAP}time|otp|magic{_GAP}link|reset{_GAP}(?:your{_GAP})?pass{_GAP}word|pass{_GAP}word{_GAP}reset)\b"
+    rf"|\bcode\b\D{{0,20}}{_DIGITS}|{_DIGITS}\D{{0,20}}\bcode\b"
+    r"|https?://\S*(?:reset|verify|token|magic)\S*")
+
+
+def signs_in(mail: Mail, pattern: re.Pattern = SIGN_IN) -> bool:
     """Matched the way the triage words are: invisible characters gone, whitespace flattened,
     and blank fillers read both as nothing and as a space."""
     raw = "".join("-" if c == "\u2212" or unicodedata.category(c) == "Pd" else c
                   for c in f"{mail.subject}\n{mail.body}")          # every kind of dash
-    return any(SIGN_IN.search(re.sub(r"\s+", " ", fold(raw, blank))) for blank in ("", " "))
+    return any(pattern.search(re.sub(r"\s+", " ", fold(raw, blank))) for blank in ("", " "))
 
 
 YES, FORWARD = "white_check_mark", "arrow_right"
@@ -143,7 +159,7 @@ def _safe(text: str) -> str:
 def is_private(kind: str, mail: Mail, rules: Rules) -> bool:
     """By category, or by any private category's words: a money request that also mentions a
     lawsuit is filed under one and is still private."""
-    return kind in PRIVATE or signs_in(mail) or any(
+    return kind in PRIVATE or signs_in(mail, HOLDS_CODE) or any(
         mentions_any(mail, k, KEYWORDS[k] + tuple(rules.keywords.get(k, ()))) for k in PRIVATE)
 
 
@@ -175,57 +191,82 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
     forward = desk["forward"]
     group = desk["route"].get(kind, "")
     name = plain(mail.name, 40) or "Someone"
-    summary, reply = "", ""
+    summary, suggestion, reply, asked = "", "", "", False
     private = is_private(kind, mail, rules)
     if not scam and not private and kind != "voicemail":
-        answer = drafting(category=kind, name=first_name(mail.name), subject=mail.subject, body=mail.body,
+        asked = True
+        codes = signs_in(mail)
+        answer = drafting(category=kind, name=first_name(mail.name),
+                          subject=drafter.redacted(mail.subject, codes=codes),
+                          body=drafter.redacted(mail.body, codes=codes),
                           facts=str(desk.get("facts") or ""), guidance=str((desk.get("guidance") or {}).get(kind, "")),
                           groups=list(forward), model=str(desk["model"]), key=key)
         if answer:
-            summary = answer["summary"]
+            summary, suggestion = answer.get("summary", ""), answer.get("suggestion", "")
             group = group or answer["forward_to"]
             if to and kind not in NO_REPLY and answer["reply"]:
-                signature = str(desk.get("signature") or "Calvary Redeemer").strip()
-                reply = f"{answer['reply']}\n\n{signature}"
+                reply = signed(answer["reply"], desk)
     group = "" if scam or group not in forward else group
 
-    who = f"Voicemail from {inbox_feed.caller(mail) or 'an unknown number'}" if category == "voicemail" else name
+    who = f"{inbox_feed.caller(mail) or 'An unknown number'}" if category == "voicemail" else name
     if to and category != "voicemail":
-        who += f" · {to}"
-    lines = [f"*info@ · {_safe(who)}* · {when(mail.arrived, now).replace(', arrived ', '')}",
-             f"*{CATEGORIES[kind]}*" + (f" {mentions[kind]}" if mentions.get(kind) else "")]
+        who += f" ({to})"
+    did = "left a voicemail" if category == "voicemail" else "wrote to info@"
+    arrived = when(mail.arrived, now).replace(", arrived ", "")
+    head = f"*{_safe(who)}* {did}{', ' + arrived if arrived else ''}."
+    lines = [head + (f" {mentions[kind]}" if mentions.get(kind) else "")]
     if "SPAM" in mail.labels:
-        lines.append("⚠️ Gmail put this one in spam. Check it's real before you ✅.")
+        lines.append("⚠️ Gmail put this one in spam, so check it's real before you ✅.")
     if scam:
-        lines.append("⚠️ *Be careful, this may be a scam.* Don't pay or click until someone has checked.")
-    # Never the sender's own text, subject included: a reply in this thread hands the post to Phoebe's chat AI,
-    # which has tools, so a stranger's words could steer it.
-    if not private:
-        if summary:
-            lines.append(_safe(summary))
+        lines.append("⚠️ *This may be a scam.* Please don't pay or click anything until someone has checked it.")
+    # Never the sender's own text, subject included: only the model's paraphrase, with links and
+    # addresses taken out.
+    if private:
+        lines.append(PRIVATE_SAYS.get(kind) or PRIVATE_SAYS.get(
+            "account" if signs_in(mail, HOLDS_CODE) else "leadership"))
+    elif category == "voicemail":
+        lines.append("I can't listen to it. Please play it in info@ and call back if it needs it.")
+    elif summary:
+        lines.append(_safe(f"{summary} {suggestion}".strip()))
+    elif asked:
+        lines.append("I couldn't summarize this one, so please open it in info@.")
     claimed_differs = to and mail.claimed and to != mail.claimed and category != "contact_form"
     if claimed_differs:
-        lines.append("⚠️ A reply would go to a different address than the one this came from. Check it.")
+        lines.append("⚠️ A reply would go to a different address than the one this came from. Please check it.")
     if not sending:
-        lines.append("Sending is switched off, so nothing here can be sent.")
+        lines.append("Sending is switched off, so I can't send anything for this one.")
         to, reply, group = "", "", ""
     if reply:
-        lines.append(f"*Reply to {_safe(to)}:*")
+        lines.append(f"Here's the reply I'd send to {_safe(to)}:")
         lines.append(_quote(reply))
     if group:
-        lines.append(f"*Forward to:* {_safe(plain(group, 30))} ({_safe(', '.join(forward[group]))})")
-    steps = []
-    if reply:
-        steps.append("✅ this post to send the reply" + (" and forward it" if group else ""))
-        if group:
-            steps.append("➡️ to forward only")
+        lines.append(f"I'd {'also ' if reply else ''}forward it to the {_safe(plain(group, 30))} "
+                     f"({_safe(', '.join(forward[group]))}).")
+    if reply and group:
+        lines.append("✅ to send and forward, or ➡️ to only forward. To change the reply, just tell me here.")
+    elif reply:
+        lines.append("✅ and I'll send it. To change it, just tell me here.")
     elif group:
-        steps.append("✅ this post to forward it")
-    if to:
-        steps.append(("or write" if steps else "Write") + " `Reply: your words` in this thread and ✅ that message")
-    if steps:
-        lines.append(" · ".join(steps) + ".")
-    return "\n".join(lines), {"reply_to": to, "draft": reply, "group": group}
+        lines.append("✅ and I'll forward it." + (" If you'd like to answer them, tell me here what to say." if to else ""))
+    elif to:
+        lines.append("If you'd like to answer them, tell me here what to say and I'll draft it.")
+    return "\n".join(lines), {"reply_to": to, "draft": reply, "group": group, "private": private,
+                              "sending": sending and not scam}
+
+
+def signed(reply: str, desk: dict) -> str:
+    return f"{reply}\n\n{str(desk.get('signature') or 'Calvary Redeemer').strip()}"
+
+
+def also_arrived(quiet: list[tuple[str, Mail]]) -> str:
+    """One line for mail that needs nothing, so none of it goes by unmentioned."""
+    spam = sum(1 for category, _ in quiet if category == "spam")
+    names = [plain(mail.name or mail.sender.rpartition("@")[2], 40) for category, mail in quiet if category != "spam"]
+    counted = [f"{n} ({names.count(n)})" if names.count(n) > 1 else n for n in dict.fromkeys(names)]
+    parts = counted[:8] + ([f"{len(counted) - 8} others"] if len(counted) > 8 else [])
+    if spam:
+        parts.append(f"{spam} in spam")
+    return _safe(f"Also in info@, nothing needed from anyone: {', '.join(parts)}.")
 
 
 def propose(found: list[tuple[str, str, str, Mail | None, bool]], state: Path, now: datetime, desk: dict,
@@ -238,6 +279,7 @@ def propose(found: list[tuple[str, str, str, Mail | None, bool]], state: Path, n
     posted, started = 0, time.monotonic()
     found = [(g, t, out_of_spam(c, m, b, rules), m, b) for g, t, c, m, b in found]
     waiting = [f for f in found if f[3] is None or wants_post(f[2], f[3], f[4])]
+    quiet = [(f[2], f[3]) for f in found if f not in waiting]
     waiting.sort(key=lambda f: not inbox_feed.sensitive_kind(f[2], f[3], rules))     # urgent ones first
     left: list[str] = []
     for gmail_id, thread_id, category, mail, _ in waiting:
@@ -245,10 +287,10 @@ def propose(found: list[tuple[str, str, str, Mail | None, bool]], state: Path, n
         if not gmail_id.isalnum() or record.exists() or (folder(state, "done") / f"{gmail_id}.json").exists():
             continue
         if posted >= MAX_POSTS:
-            left.append(CATEGORIES[inbox_feed.sensitive_kind(category, mail, rules) or category])
+            left.append(plain(mail.name, 40) if mail else "one I couldn't read")
             continue
         if mail is None:
-            slack.post(channel, "An email in info@ couldn't be read. Please look there.")
+            slack.post(channel, "An email came to info@ that I couldn't read. Please look for it there.")
             posted += 1
             continue
         text, action = make(category, mail, now, desk, rules, sending=sending, key=key,
@@ -256,14 +298,16 @@ def propose(found: list[tuple[str, str, str, Mail | None, bool]], state: Path, n
                             drafting=drafting if time.monotonic() - started < DRAFT_SECONDS else lambda **_: None)
         ts = slack.post(channel, text)
         posted += 1
-        if action["reply_to"] or action["group"]:
+        if action.pop("sending"):           # kept open, so a person can answer in the thread
             _save(record, {**action, "gmail_id": gmail_id, "thread_id": thread_id, "ts": ts, "channel": channel,
                            "expires": (now + timedelta(hours=config.expires_hours)).isoformat()})
-        else:                               # nothing to send; remembered so it isn't posted twice
+        else:                               # nothing can be sent; remembered so it isn't posted twice
             _save(folder(state, "done") / record.name, {"gmail_id": gmail_id, "outcome": "posted"})
     if left:
-        kinds = ", ".join(f"{left.count(k)} {k}" for k in dict.fromkeys(left))
-        slack.post(channel, f"{len(left)} more in info@ that I didn't post one by one: {kinds}.")
+        slack.post(channel, _safe(f"{len(left)} more came to info@ that I haven't gone through one by one, "
+                                  f"from {', '.join(dict.fromkeys(left))}."))
+    if quiet:
+        slack.post(channel, also_arrived(quiet))
 
 
 def _unslack(text: str) -> str:
@@ -287,7 +331,12 @@ def decide(messages: list[dict], item: dict, config: approvals.Config) -> dict |
         return None
     post, replies = messages[0], messages[1:]
     yes, forward_only = approvers(post, YES), approvers(post, FORWARD)
+    offers = item.get("offers") or {}
     own = None
+    for message in reversed(replies):                    # a ✅ on a draft Phoebe wrote on request
+        offer = offers.get(str(message.get("ts")))
+        if offer and message.get("user") == config.bot_user and approvers(message, YES):
+            return {"by": approvers(message, YES)[0], "reply": offer["reply"], "forward": offer["group"]}
     for message in replies:                              # the newest approved wording wins
         match = re.match(r"(?is)^\s*\*?reply:\*?\s*(.+)$", str(message.get("text") or ""))
         if match and approvers(message, YES):
@@ -299,6 +348,8 @@ def decide(messages: list[dict], item: dict, config: approvals.Config) -> dict |
         if not item.get("reply_to") or not own[0] or re.search(r"<[@!#]", own[0]):
             return None
         return {"by": own[1], "reply": own[0], "forward": group if yes or forward_only else ""}
+    if yes and offers:       # they asked for changes, so a ✅ on the first post doesn't say which
+        return {"superseded": yes[0]}
     if yes:
         return {"by": yes[0], "reply": item.get("draft", ""), "forward": group}
     if forward_only and group:
@@ -361,8 +412,60 @@ def act(item: dict, choice: dict, desk: dict, reader: GmailClient, sender: Gmail
     return [f"*Done* (✅ from <@{choice['by']}>): {' and '.join(done)}."]
 
 
+def converse(item: dict, messages: list[dict], desk: dict, config: approvals.Config, slack: DeskSlack,
+             reader_factory, path: Path, *, key: str, redrafting=drafter.redraft) -> None:
+    """Turn what a person said under a post into the exact words to send, and show them.
+    Nothing is sent here: that takes a ✅ on what is shown."""
+    if not messages or str(messages[0].get("ts")) != item["ts"]:
+        return
+    heard = item.get("heard") or []
+    said = []
+    for message in messages[1:]:
+        ts, user, text = str(message.get("ts")), message.get("user"), str(message.get("text") or "")
+        if (ts in heard or not user or user == config.bot_user or message.get("bot_id")
+                or (config.approvers is not None and user not in config.approvers)
+                or re.match(r"(?i)^\s*\*?reply:", text)):
+            continue
+        said.append((ts, _unslack(re.sub(r"<@[A-Z0-9]+>", "", text)).strip()))
+    if not said or len(heard) >= MAX_REDRAFTS:
+        return
+    item["heard"] = heard + [ts for ts, _ in said]
+    _save(path, item)                                    # one answer per message, whatever happens next
+    instruction = "\n".join(text for _, text in said)[:1500]
+    mail = read_message(reader_factory().message(item["gmail_id"]))
+    hidden, codes = item.get("private", True), signs_in(mail)
+    offers = item.get("offers") or {}
+    current = list(offers.values())[-1]["reply"] if offers else item.get("draft", "")
+    answer = redrafting(instruction=instruction, current=current, name=first_name(mail.name),
+                        subject="" if hidden else drafter.redacted(mail.subject, codes=codes),
+                        body="(private, not shown to you)" if hidden else drafter.redacted(mail.body, codes=codes),
+                        facts=str(desk.get("facts") or ""), groups=list(desk["forward"]),
+                        model=str(desk["model"]), key=key)
+    if answer is None or answer.get("refused"):
+        slack.post(item["channel"], "I couldn't write that one safely. You can give me the exact words by starting "
+                                    "your message with `Reply:` and putting a ✅ on it.", item["ts"])
+        return
+    reply, group = answer["reply"], answer["forward_to"]
+    if reply and not item.get("reply_to"):
+        slack.post(item["channel"], "I can't reply to that one, since it came from an automated address.", item["ts"])
+        reply = ""
+    if not reply and not group:
+        return
+    reply = signed(reply, desk) if reply else ""
+    lines = []
+    if reply:
+        lines += [f"Here's what I'd send to {_safe(item['reply_to'])}:", _quote(reply)]
+    if group:
+        lines.append(f"I'd {'also ' if reply else ''}forward it to the {_safe(plain(group, 30))} "
+                     f"({_safe(', '.join(desk['forward'][group]))}).")
+    lines.append("✅ this message and it goes.")
+    ts = slack.post(item["channel"], "\n".join(lines), item["ts"])
+    item["offers"] = {**offers, ts: {"reply": reply, "group": group}}
+    _save(path, item)
+
+
 def apply(state: Path, now: datetime, desk: dict, config: approvals.Config, slack: DeskSlack,
-          reader_factory, sender_factory) -> list[str]:
+          reader_factory, sender_factory, *, key: str = "", redrafting=drafter.redraft) -> list[str]:
     """One pass over the open posts. Returns problems that stopped a post being checked."""
     if not config.allows(KIND):
         return []
@@ -375,7 +478,15 @@ def apply(state: Path, now: datetime, desk: dict, config: approvals.Config, slac
                 _save(done_path, {"gmail_id": item["gmail_id"], "outcome": "expired"})
                 path.unlink()
                 continue
-            choice = decide(slack.thread(item["channel"], item["ts"]), item, config)
+            messages = slack.thread(item["channel"], item["ts"])
+            choice = decide(messages, item, config)
+            if choice and choice.get("superseded"):
+                if not item.get("nudged"):
+                    slack.post(item["channel"], "Put the ✅ on the newest draft below, so I send the right one.",
+                               item["ts"])
+                    item["nudged"] = True
+                    _save(path, item)
+                choice = None
             if choice and choice.get("edited"):
                 if item.get("warned") != choice["edited"]:
                     slack.post(item["channel"], "*Not sent*: that `Reply:` message was edited. Post it again "
@@ -383,6 +494,9 @@ def apply(state: Path, now: datetime, desk: dict, config: approvals.Config, slac
                     _save(path, {**item, "warned": choice["edited"]})
                 continue
             if not choice or not (choice["reply"] or choice["forward"]):
+                if key:
+                    converse(item, messages, desk, config, slack, reader_factory, path, key=key,
+                             redrafting=redrafting)
                 continue
             # Recorded as done before anything is sent: a crash must never send twice.
             _save(done_path, {"gmail_id": item["gmail_id"], "by": choice["by"], "at": now.isoformat(),
@@ -408,8 +522,9 @@ def main() -> int:
         desk = settings_for(load_settings(state))
         if not desk:
             return 0
+        desk = with_footer(desk, state / "conventions.yaml")
         problems = apply(state, datetime.now(timezone.utc), desk, approvals.load_config(),
-                         DeskSlack.from_env(), GmailClient.from_env, GmailSender.from_env)
+                         DeskSlack.from_env(), GmailClient.from_env, GmailSender.from_env, key=model_key())
     except Exception as exc:
         problems = [type(exc).__name__]
     if problems:

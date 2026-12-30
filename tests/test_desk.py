@@ -80,7 +80,7 @@ QUESTION = raw(subject="Sunday", body="What time is the service?")
 
 def test_nothing_is_sent_without_a_check_mark(tmp_path):
     slack = run(tmp_path, QUESTION)
-    assert "Reply to p@example.com" in slack.posts[0][0] and "✅ this post to send" in slack.posts[0][0]
+    assert "reply I'd send to p@example.com" in slack.posts[0][0] and "✅ and I'll send it" in slack.posts[0][0]
     assert send_approved(tmp_path, slack, QUESTION) == []
 
 
@@ -258,3 +258,67 @@ def test_only_mail_phoebe_sent_is_left_out():
     assert not inbox_job.sent_from_here(relabeled)
     assert not inbox_job.is_mailing(relabeled)
     assert "from:me" not in inbox_job.query(["info@redeemercolorado.com"], 1)
+
+
+def redrafting(reply="Yes, childcare is offered.", forward_to=""):
+    return lambda **kwargs: {"reply": reply, "forward_to": forward_to, "refused": ""}
+
+
+def say(tmp_path, slack, words, message, **kwargs):
+    slack.threads["1.000"].append({"ts": "2.000", "user": "UPERSON1", "text": words, "reactions": []})
+    sender = Sender()
+    assert desk.apply(tmp_path, NOW, DESK, CONFIG, slack, lambda: Reader(message), lambda: sender,
+                      key="k", redrafting=kwargs.get("redrafting", redrafting())) == []
+    return sender
+
+
+def test_ordinary_words_become_a_draft_that_needs_its_own_check_mark(tmp_path):
+    slack = run(tmp_path, QUESTION)
+    sender = say(tmp_path, slack, "tell them yes, there is childcare", QUESTION)
+    assert sender.sent == [] and "Yes, childcare is offered." in slack.posts[-1][0]
+    offered = slack.posts[-1][0]
+    slack.threads["1.000"].append({"ts": "3.000", "user": "UPHOEBE1", "text": offered, "reactions": []})
+    stored = json.loads((tmp_path / "inbox_desk" / "open" / "abc1.json").read_text())
+    [offer_ts] = stored["offers"]
+    slack.threads["1.000"][-1]["ts"] = offer_ts
+    slack.threads["1.000"][-1]["reactions"] = [{"name": "white_check_mark", "users": ["UPERSON1"]}]
+    [sent] = send_approved(tmp_path, slack, QUESTION)
+    assert "Yes, childcare is offered." in sent.get_content()
+
+
+def test_the_first_drafts_check_mark_waits_once_changes_were_asked_for(tmp_path):
+    slack = run(tmp_path, QUESTION)
+    say(tmp_path, slack, "make it warmer", QUESTION)
+    slack.react("1.000")
+    assert send_approved(tmp_path, slack, QUESTION) == []
+    assert "newest draft" in slack.posts[-1][0]
+
+
+def test_an_automated_notice_is_said_in_sentences_and_offers_no_reply(tmp_path):
+    message = raw(subject="Result: CLEAR", body="Log in to your dashboard: https://example.com/r/1",
+                  sender="Checkr <noreply@checkr.com>")
+    seen = {}
+
+    def note(**kwargs):
+        seen.update(kwargs)
+        return {"summary": "A background check came back clear.", "suggestion": "I'd file it.",
+                "reply": "", "forward_to": ""}
+
+    post = run(tmp_path, message, drafting=note).posts[0][0]
+    assert "A background check came back clear. I'd file it." in post and "Other email" not in post
+    assert "https://" not in seen["body"] and "Reply" not in post
+
+
+def test_codes_never_reach_the_model_and_links_are_cut():
+    assert desk.signs_in(read_message(raw(body="Your verification code is 123456")), desk.HOLDS_CODE)
+    assert not desk.signs_in(read_message(raw(body="Log in to see the report")), desk.HOLDS_CODE)
+    assert drafter.redacted("Use AB12CD at https://x.example/y", codes=True) == "Use [number] at [link]"
+    assert "evil" not in drafter.sentence("Pay at evil.com or mail bad@evil.com now")
+
+
+def test_quiet_mail_is_still_named_once(tmp_path):
+    slack = Slack()
+    quiet = read_message(raw(sender="USPS <noreply@usps.com>"))
+    desk.propose([("q1", "t", "automated", quiet, False)], tmp_path, NOW, DESK, Rules(), {},
+                 config=CONFIG, slack=slack, key="k", drafting=drafting())
+    assert slack.posts == [("Also in info@, nothing needed from anyone: USPS.", "")]

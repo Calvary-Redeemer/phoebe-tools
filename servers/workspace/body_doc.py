@@ -75,12 +75,12 @@ def make(drive: Drive, today: date, events: list[dict], pco: dict, cfc: dict | N
     html = text.doc_html(send, events, pco["sermon"], cfc_week=cfc_week, cfc=cfc, finance_week=finance_week)
     doc = drive.create_doc(f"Life in the Body {week}", folder["id"], html,
                            {"role": "body_draft", "week": week})
-    lines = [head, f"<{doc['webViewLink']}|Open the draft>, fill the [brackets], and send it."]
+    lines = [head, f"I've started this week's email. <{doc['webViewLink']}|Open the draft> and fill in the [brackets]."]
     if finance_week:
         lines.append("Treasurer's monthly financial update is due for this one.")
     if cfc_week and not cfc:
         lines.append("I didn't find CFC's monthly email, so that section is blank.")
-    lines.append("BAND isn't checked; that stays manual.")
+    lines.append("I can't see BAND, so please add anything from there.")
     lines += [f"⚠️ {p}." for p in problems]
     return "\n".join(lines)
 
