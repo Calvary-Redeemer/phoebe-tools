@@ -1,10 +1,11 @@
 import json
+from dataclasses import replace
 from datetime import timedelta
 
 import httpx
 import pytest
 
-from servers.gmail import desk, drafter
+from servers.gmail import desk, drafter, inbox_job
 from servers.gmail.send import GmailSender, NotSent
 from servers.gmail.triage import Rules, read_message
 from shared import approvals
@@ -234,3 +235,26 @@ def test_the_youtube_footer_is_part_of_the_facts(tmp_path):
                                   "Your one\u2011time key", "Your sign\u2212in link"])
 def test_sign_in_words_are_found_however_they_are_split(body):
     assert desk.signs_in(read_message(raw(body=body)))
+
+
+def test_a_persons_mail_in_spam_is_posted_with_a_warning(tmp_path):
+    message = raw(subject="Test", body="This is a test email.", labels=["SPAM"])
+    slack = run(tmp_path, message, category="spam")
+    assert "Gmail put this one in spam" in slack.posts[0][0]
+
+
+def test_a_mailing_or_machine_in_spam_stays_quiet():
+    message = read_message(raw(subject="Sale", body="Sale now", labels=["SPAM"]))
+    assert desk.out_of_spam("spam", message, True, Rules()) == "spam"
+    assert desk.out_of_spam("spam", replace(message, automated=True), False, Rules()) == "spam"
+
+
+def test_only_mail_phoebe_sent_is_left_out():
+    header = lambda name, value: {"name": name, "value": value}
+    sent = {"labelIds": ["SENT"], "payload": {"headers": [header("From", "info@redeemercolorado.com")]}}
+    relabeled = {"labelIds": ["SENT"], "payload": {"headers": [header("List-ID", "<info.redeemercolorado.com>"),
+                 header("List-Unsubscribe", "<mailto:googlegroups-manage+1+unsubscribe@googlegroups.com>")]}}
+    assert inbox_job.sent_from_here(sent)
+    assert not inbox_job.sent_from_here(relabeled)
+    assert not inbox_job.is_mailing(relabeled)
+    assert "from:me" not in inbox_job.query(["info@redeemercolorado.com"], 1)

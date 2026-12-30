@@ -61,7 +61,23 @@ def query(addresses: list[str], days: int) -> str:
     for address in addresses:
         local, _, domain = address.partition("@")
         terms += [f"to:{address}", f"cc:{address}", f"deliveredto:{address}", f"list:{local}.{domain}"]
-    return "{" + " ".join(terms) + "} -from:me -in:trash newer_than:" + f"{days}d"
+    return "{" + " ".join(terms) + "} -in:trash newer_than:" + f"{days}d"
+
+
+def headers_of(raw: dict) -> list[tuple[str, str]]:
+    return [(str(h.get("name", "")).lower(), str(h.get("value", "")))
+            for h in (raw.get("payload") or {}).get("headers") or []]
+
+
+def sent_from_here(raw: dict) -> bool:
+    """Mail Phoebe herself sent. Gmail's `from:me` can't tell: once she may send as info@, it
+    also matches every outside sender the group relabels as info@."""
+    return "SENT" in (raw.get("labelIds") or []) and not any(n == "list-id" for n, _ in headers_of(raw))
+
+
+def is_mailing(raw: dict) -> bool:
+    """A mailing's own unsubscribe header. The group adds one of its own to everything."""
+    return any(n == "list-unsubscribe" and "+unsubscribe@" not in v for n, v in headers_of(raw))
 
 
 def seen_file(state: Path) -> Path:
@@ -119,12 +135,13 @@ def run(client: GmailClient, state: Path, now: datetime, *, counts_days: int | N
     found, mails, desk_mail = [], [], []
     for message_id in reversed(new):              # oldest first
         raw = client.message(message_id)          # a failed read stops the run; it is tried again
+        if sent_from_here(raw):
+            continue
         try:
             mail = read_message(raw)
             found.append((classify(mail, rules), mail.message_id, mail.arrived))
             mails.append((found[-1][0], mail))
-            headers = {h.get("name", "").lower() for h in (raw.get("payload") or {}).get("headers") or []}
-            bulk = "list-unsubscribe" in headers or "CATEGORY_PROMOTIONS" in mail.labels
+            bulk = is_mailing(raw) or "CATEGORY_PROMOTIONS" in mail.labels
             desk_mail.append((message_id, str(raw.get("threadId") or ""), found[-1][0], mail, bulk))
         except Exception:                          # one odd message must not block all the others
             found.append(("look", "", None))

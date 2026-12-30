@@ -26,6 +26,7 @@ import re
 import sys
 import time
 import unicodedata
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.message import EmailMessage
@@ -38,7 +39,7 @@ from servers.gmail import drafter
 from servers.gmail.client import GmailClient, GmailError
 from servers.gmail.send import GmailSender, NotSent
 from servers.gmail.triage import (CATEGORIES, GROUP_DOMAINS, KEYWORDS, MACHINE, QUIET, Mail, Rules,
-                                  mentions_any, read_message)
+                                  classify, mentions_any, read_message)
 from shared import approvals, inbox_feed
 from shared.desk_slack import DeskSlack
 from shared.inbox_report import ADDRESS, SAFE_ID, when
@@ -150,6 +151,14 @@ def _quote(text: str) -> str:
     return "\n".join(f"> {line}" for line in _safe(text).splitlines())
 
 
+def out_of_spam(category: str, mail: Mail | None, bulk: bool, rules: Rules) -> str:
+    """What mail a person wrote would be if Gmail hadn't marked it spam. Gmail marks real mail
+    that way, and staying quiet about it loses it. Mailings and machines stay spam."""
+    if category != "spam" or mail is None or bulk or mail.automated:
+        return category
+    return classify(replace(mail, labels=mail.labels - {"SPAM"}), rules)
+
+
 def wants_post(category: str, mail: Mail, bulk: bool) -> bool:
     """Everything that isn't quiet, plus an offer of service a person wrote (not a mailing)."""
     if category == "vendor":
@@ -185,6 +194,8 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
         who += f" · {to}"
     lines = [f"*info@ · {_safe(who)}* · {when(mail.arrived, now).replace(', arrived ', '')}",
              f"*{CATEGORIES[kind]}*" + (f" {mentions[kind]}" if mentions.get(kind) else "")]
+    if "SPAM" in mail.labels:
+        lines.append("⚠️ Gmail put this one in spam. Check it's real before you ✅.")
     if scam:
         lines.append("⚠️ *Be careful, this may be a scam.* Don't pay or click until someone has checked.")
     # Never the sender's own text, subject included: a reply in this thread hands the post to Phoebe's chat AI,
@@ -225,6 +236,7 @@ def propose(found: list[tuple[str, str, str, Mail | None, bool]], state: Path, n
     channel = str(desk["channel"])
     sending = config.allows(KIND)
     posted, started = 0, time.monotonic()
+    found = [(g, t, out_of_spam(c, m, b, rules), m, b) for g, t, c, m, b in found]
     waiting = [f for f in found if f[3] is None or wants_post(f[2], f[3], f[4])]
     waiting.sort(key=lambda f: not inbox_feed.sensitive_kind(f[2], f[3], rules))     # urgent ones first
     left: list[str] = []
