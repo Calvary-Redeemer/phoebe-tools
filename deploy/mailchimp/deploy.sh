@@ -60,4 +60,4 @@ if ! hx hermes cron list 2>&1 | grep -qE "Name: +mail-draft( |\$)"; then
   hx hermes cron create '*/5 6-21 * * *' --name mail-draft --no-agent --script phoebe-mail-draft.sh \
     --deliver "slack:$CHANNEL" --failure-deliver local || stop "could not create the job."
 fi
-echo "PASS: Mailchimp drafts are on. Thursday's Life in the Body post will say how to use it."
+echo "PASS: Mailchimp drafts are on. Monday's Life in the Body post will say how to use it."
