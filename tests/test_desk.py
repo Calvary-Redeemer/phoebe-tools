@@ -295,17 +295,17 @@ def test_the_first_drafts_check_mark_waits_once_changes_were_asked_for(tmp_path)
 
 
 def test_an_automated_notice_is_said_in_sentences_and_offers_no_reply(tmp_path):
-    message = raw(subject="Result: CLEAR", body="Log in to your dashboard: https://example.com/r/1",
-                  sender="Checkr <noreply@checkr.com>")
+    message = raw(subject="Report ready", body="Log in to your dashboard: https://example.com/r/1",
+                  sender="Reports <noreply@reports.example>")
     seen = {}
 
     def note(**kwargs):
         seen.update(kwargs)
-        return {"summary": "A background check came back clear.", "suggestion": "I'd file it.",
+        return {"summary": "Your monthly report is ready.", "suggestion": "I'd file it.",
                 "reply": "", "forward_to": ""}
 
     post = run(tmp_path, message, drafting=note).posts[0][0]
-    assert "A background check came back clear. I'd file it." in post and "Other email" not in post
+    assert "Your monthly report is ready. I'd file it." in post and "Other email" not in post
     assert "https://" not in seen["body"] and "Reply" not in post
 
 
