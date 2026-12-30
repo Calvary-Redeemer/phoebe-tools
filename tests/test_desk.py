@@ -322,3 +322,18 @@ def test_quiet_mail_is_still_named_once(tmp_path):
     desk.propose([("q1", "t", "automated", quiet, False)], tmp_path, NOW, DESK, Rules(), {},
                  config=CONFIG, slack=slack, key="k", drafting=drafting())
     assert slack.posts == [("Also in info@, nothing needed from anyone: USPS.", "")]
+
+
+@pytest.mark.parametrize("subject", ["[Checkr] Ann Example - Result: CLEAR, Assessment: ELIGIBLE",
+                                     "[Checkr] Ann Example - Result: CONSIDER"])
+def test_a_background_check_shows_no_name_or_outcome(tmp_path, subject):
+    message = raw(subject=subject, body=subject, sender="Checkr <mail@checkr.com>")
+
+    def never(**kwargs):
+        raise AssertionError("sent to the model")
+
+    slack = run(tmp_path, message, drafting=never)
+    post = slack.posts[0][0]
+    assert "A background check has finished" in post
+    assert not any(word in post for word in ("Ann", "CLEAR", "CONSIDER", "ELIGIBLE"))
+    assert not list(tmp_path.glob("inbox_desk/open/*.json"))

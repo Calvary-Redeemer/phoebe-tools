@@ -175,8 +175,25 @@ def out_of_spam(category: str, mail: Mail | None, bulk: bool, rules: Rules) -> s
     return classify(replace(mail, labels=mail.labels - {"SPAM"}), rules)
 
 
+def is_screening(mail: Mail) -> bool:
+    """Mail about a background check from the screening service, or passed along from it. Its
+    outcome and the person's name go neither to the model nor into the channel."""
+    return (any(a.rpartition("@")[2] == "checkr.com" or a.endswith(".checkr.com") for a in (mail.sender, mail.claimed))
+            or re.search(r"(?i)\bcheckr\b", fold(f"{mail.subject}\n{mail.body}")) is not None)
+
+
+def screening_post(mail: Mail, now: datetime) -> str:
+    """The same words whatever the result, and nothing taken from the email."""
+    arrived = when(mail.arrived, now).replace(", arrived ", "")
+    return (f"*Background check* · an email came to info@{', ' + arrived if arrived else ''}.\n"
+            "A background check has finished. Whoever handles screening should open the Checkr "
+            "dashboard to see it.")
+
+
 def wants_post(category: str, mail: Mail, bulk: bool) -> bool:
     """Everything that isn't quiet, plus an offer of service a person wrote (not a mailing)."""
+    if is_screening(mail):
+        return True
     if category == "vendor":
         return not bulk and not mail.automated
     return category not in QUIET
@@ -185,6 +202,9 @@ def wants_post(category: str, mail: Mail, bulk: bool) -> bool:
 def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, sending: bool,
          key: str, mentions: dict[str, str], drafting=drafter.draft) -> tuple[str, dict]:
     """The post for one email, and what a ✅ on it would do."""
+    if is_screening(mail):
+        return screening_post(mail, now), {"reply_to": "", "draft": "", "group": "", "private": True,
+                                           "sending": False}
     kind = inbox_feed.sensitive_kind(category, mail, rules) or category
     scam = mentions_any(mail, "scam", inbox_feed.SCAM)
     to = "" if scam else reply_address(category, mail)
