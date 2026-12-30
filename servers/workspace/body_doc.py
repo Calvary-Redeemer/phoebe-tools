@@ -45,6 +45,11 @@ def google_events(google: GoogleClient, calendar_id: str, now: datetime) -> list
     return found
 
 
+def send_date(today: date) -> date:
+    """The Tuesday the email goes out: the draft is made the Monday before."""
+    return today + timedelta(days=1 - today.weekday())
+
+
 def _folder(drive: Drive) -> dict:
     folders = drive.find(role="body_folder")
     if folders:
@@ -57,17 +62,18 @@ def make(drive: Drive, today: date, events: list[dict], pco: dict, cfc: dict | N
          problems: list[str], share_with: str) -> str:
     if not share_with.casefold().endswith(CHURCH_DOMAINS):
         raise WorkspaceError("BODY_SHARE_WITH must be a church address.")
-    week = today.isoformat() if today.weekday() == 3 else (today - timedelta(days=(today.weekday() - 3) % 7)).isoformat()
-    head = f"*Life in the Body draft · {text.day(today.isoformat())}*"
+    send = send_date(today)
+    week = send.isoformat()
+    head = f"*Life in the Body draft · for {text.day(week)}*"
     folder = _folder(drive)
     drive.ensure_shared(folder["id"], share_with)
     made = drive.find(role="body_draft", week=week)
     if made:
         return f"{head}\n<{made[0]['webViewLink']}|This week's doc> is already made."
 
-    finance_week, cfc_week = today.day <= 7, 8 <= today.day <= 14
-    html = text.doc_html(today, events, pco["sermon"], cfc_week=cfc_week, cfc=cfc, finance_week=finance_week)
-    doc = drive.create_doc(f"Life in the Body {today.isoformat()}", folder["id"], html,
+    finance_week, cfc_week = send.day <= 7, 8 <= send.day <= 14
+    html = text.doc_html(send, events, pco["sermon"], cfc_week=cfc_week, cfc=cfc, finance_week=finance_week)
+    doc = drive.create_doc(f"Life in the Body {week}", folder["id"], html,
                            {"role": "body_draft", "week": week})
     lines = [head, f"<{doc['webViewLink']}|Open the draft>, fill the [brackets], and send it."]
     if finance_week:
@@ -81,7 +87,7 @@ def make(drive: Drive, today: date, events: list[dict], pco: dict, cfc: dict | N
 
 def _watched(drive: Drive, post: str, now: datetime) -> bool:
     """Post it herself and watch for the ✅ that asks for a Mailchimp draft, when that is on."""
-    week = (now.date() - timedelta(days=(now.weekday() - 3) % 7)).isoformat()
+    week = send_date(now.date()).isoformat()
     state = os.environ.get("PHOEBE_STATE_DIR")
     try:
         docs = drive.find(role="body_draft", week=week)

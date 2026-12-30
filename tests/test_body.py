@@ -9,7 +9,7 @@ from servers.workspace import body_doc
 from shared import body_text as text
 
 ZONE = ZoneInfo("America/Denver")
-TODAY = date(2027, 1, 7)          # a first-week Thursday
+TODAY = date(2027, 1, 4)          # a Monday before a first-week Tuesday
 SERMON = {"passage": "Genesis 4", "title": "Cain", "preacher": "Pat"}
 
 
@@ -139,3 +139,9 @@ def test_planning_center_calendar_is_off_unless_switched_on(tmp_path):
                        ("life_in_body:\n  pco_calendar: true\n", True)):
         path.write_text(text)
         assert use_calendar(str(path)) is want
+
+
+def test_the_draft_is_dated_for_tuesday():
+    assert body_doc.send_date(date(2027, 1, 4)) == date(2027, 1, 5)
+    assert body_doc.send_date(date(2027, 1, 10)) == date(2027, 1, 5)     # the rest of that week
+    assert body_doc.send_date(date(2027, 1, 11)) == date(2027, 1, 12)

@@ -61,6 +61,6 @@ shows as missing that date. Phoebe needs to be an Editor in Planning Center Peop
 
 ## Mailchimp draft of Life in the Body
 
-With `approvals.kinds.mail_draft: true`, an approver ✅s the Thursday "Life in the Body draft" post
+With `approvals.kinds.mail_draft: true`, an approver ✅s the Monday "Life in the Body draft" post
 once the doc is filled in, and Phoebe makes a Mailchimp **draft** from it. There is no send call;
 a person sends it in Mailchimp. Turn on with `deploy/mailchimp/deploy.sh`.
