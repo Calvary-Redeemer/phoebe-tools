@@ -218,12 +218,13 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
                                            "sending": False}
     kind = inbox_feed.sensitive_kind(category, mail, rules) or category
     scam = mentions_any(mail, "scam", inbox_feed.SCAM)
-    to = "" if scam else reply_address(category, mail)
+    screening = is_screening(mail)
+    to = "" if scam or screening else reply_address(category, mail)
     forward = desk["forward"]
     group = desk["route"].get(kind, "")
-    name = plain(mail.name, 40) or "Someone"
+    name = "Someone" if screening else plain(mail.name, 40) or "Someone"   # could be the applicant
     summary, suggestion, reply, asked = "", "", "", False
-    private = is_private(kind, mail, rules) or is_screening(mail)
+    private = is_private(kind, mail, rules) or screening
     if not scam and not private and kind != "voicemail":
         asked = True
         codes = signs_in(mail)
@@ -237,6 +238,8 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
             group = group or answer["forward_to"]
             if to and kind not in NO_REPLY and answer["reply"]:
                 reply = signed(answer["reply"], desk)
+    if screening and kind not in ("pastoral", "leadership"):
+        group = ""                       # forwarded only if a person asks
     group = "" if scam or group not in forward else group
 
     who = f"{inbox_feed.caller(mail) or 'An unknown number'}" if category == "voicemail" else name
@@ -254,7 +257,7 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
     # addresses taken out.
     if private:
         lines.append(PRIVATE_SAYS.get(kind) or PRIVATE_SAYS[
-            "screening" if is_screening(mail) else "account" if signs_in(mail, HOLDS_CODE) else "leadership"])
+            "screening" if screening else "account" if signs_in(mail, HOLDS_CODE) else "leadership"])
     elif category == "voicemail":
         lines.append("I can't listen to it. Please play it in info@ and call back if it needs it.")
     elif summary:

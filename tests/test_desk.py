@@ -351,3 +351,4 @@ def test_a_mention_of_the_service_is_kept_from_the_model(tmp_path):
 
     post = run(tmp_path, raw(subject="Fwd", body="Checkr says CONSIDER for Ann"), drafting=never).posts[0][0]
     assert "mentions a background check" in post and "CONSIDER" not in post
+    assert "Person" not in post and "p@example.com" not in post and "forward it" not in post
