@@ -58,6 +58,8 @@ PRIVATE_SAYS = {
     "account": "It's a sign-in or security notice, so I haven't quoted it. If none of us just tried to sign in, "
                "please check that account.",
 }
+PRIVATE_SAYS["screening"] = ("This mentions a background check, so I haven't quoted it or passed it to the AI. "
+                             "Please read it in info@.")
 MAX_REDRAFTS = 10
 NO_REPLY = ("bill", "account", "government", "voicemail", "spam", "service", "automated", "cfc")
 # Sign-in codes and links, worded more widely than the triage words. Erring toward private only
@@ -175,19 +177,28 @@ def out_of_spam(category: str, mail: Mail | None, bulk: bool, rules: Rules) -> s
     return classify(replace(mail, labels=mail.labels - {"SPAM"}), rules)
 
 
+def from_screening(mail: Mail) -> bool:
+    """Mail from the background check service itself."""
+    return any(a.rpartition("@")[2] == "checkr.com" or a.endswith(".checkr.com") for a in (mail.sender, mail.claimed))
+
+
 def is_screening(mail: Mail) -> bool:
-    """Mail about a background check from the screening service, or passed along from it. Its
-    outcome and the person's name go neither to the model nor into the channel."""
-    return (any(a.rpartition("@")[2] == "checkr.com" or a.endswith(".checkr.com") for a in (mail.sender, mail.claimed))
-            or re.search(r"(?i)\bcheckr\b", fold(f"{mail.subject}\n{mail.body}")) is not None)
+    """Mail from that service, or that names it. Its outcome and the person's name go neither to
+    the model nor into the channel."""
+    return from_screening(mail) or re.search(r"(?i)\bcheckr\b", fold(f"{mail.subject}\n{mail.body}")) is not None
 
 
 def screening_post(mail: Mail, now: datetime) -> str:
     """The same words whatever the result, and nothing taken from the email."""
     arrived = when(mail.arrived, now).replace(", arrived ", "")
-    return (f"*Background check* · an email came to info@{', ' + arrived if arrived else ''}.\n"
-            "A background check has finished. Whoever handles screening should open the Checkr "
-            "dashboard to see it.")
+    lines = [f"*Background check* · an email came to info@{', ' + arrived if arrived else ''}."]
+    if "SPAM" in mail.labels:
+        lines.append("⚠️ Gmail put this one in spam, so check it's real.")
+    if mentions_any(mail, "scam", inbox_feed.SCAM):
+        lines.append("⚠️ *This may be a scam.* Please don't pay or click anything until someone has checked it.")
+    lines.append("A background check has finished. Whoever handles screening should open the Checkr "
+                 "dashboard to see it.")
+    return "\n".join(lines)
 
 
 def wants_post(category: str, mail: Mail, bulk: bool) -> bool:
@@ -202,7 +213,7 @@ def wants_post(category: str, mail: Mail, bulk: bool) -> bool:
 def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, sending: bool,
          key: str, mentions: dict[str, str], drafting=drafter.draft) -> tuple[str, dict]:
     """The post for one email, and what a ✅ on it would do."""
-    if is_screening(mail):
+    if from_screening(mail):
         return screening_post(mail, now), {"reply_to": "", "draft": "", "group": "", "private": True,
                                            "sending": False}
     kind = inbox_feed.sensitive_kind(category, mail, rules) or category
@@ -212,7 +223,7 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
     group = desk["route"].get(kind, "")
     name = plain(mail.name, 40) or "Someone"
     summary, suggestion, reply, asked = "", "", "", False
-    private = is_private(kind, mail, rules)
+    private = is_private(kind, mail, rules) or is_screening(mail)
     if not scam and not private and kind != "voicemail":
         asked = True
         codes = signs_in(mail)
@@ -242,8 +253,8 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
     # Never the sender's own text, subject included: only the model's paraphrase, with links and
     # addresses taken out.
     if private:
-        lines.append(PRIVATE_SAYS.get(kind) or PRIVATE_SAYS.get(
-            "account" if signs_in(mail, HOLDS_CODE) else "leadership"))
+        lines.append(PRIVATE_SAYS.get(kind) or PRIVATE_SAYS[
+            "screening" if is_screening(mail) else "account" if signs_in(mail, HOLDS_CODE) else "leadership"])
     elif category == "voicemail":
         lines.append("I can't listen to it. Please play it in info@ and call back if it needs it.")
     elif summary:

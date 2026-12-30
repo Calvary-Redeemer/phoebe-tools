@@ -337,3 +337,17 @@ def test_a_background_check_shows_no_name_or_outcome(tmp_path, subject):
     assert "A background check has finished" in post
     assert not any(word in post for word in ("Ann", "CLEAR", "CONSIDER", "ELIGIBLE"))
     assert not list(tmp_path.glob("inbox_desk/open/*.json"))
+
+
+def test_only_naming_the_screening_service_does_not_hide_urgency(tmp_path):
+    message = raw(subject="Please help", body="My father died and Checkr still has my form.")
+    post = run(tmp_path, message, category="pastoral").posts[0][0]
+    assert "pastoral" in post and "has finished" not in post and "forward it to the elders" in post
+
+
+def test_a_mention_of_the_service_is_kept_from_the_model(tmp_path):
+    def never(**kwargs):
+        raise AssertionError("sent to the model")
+
+    post = run(tmp_path, raw(subject="Fwd", body="Checkr says CONSIDER for Ann"), drafting=never).posts[0][0]
+    assert "mentions a background check" in post and "CONSIDER" not in post
