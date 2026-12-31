@@ -255,11 +255,15 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
         lines.append("⚠️ *This may be a scam.* Please don't pay or click anything until someone has checked it.")
     # Never the sender's own text, subject included: only the model's paraphrase, with links and
     # addresses taken out.
+    if category == "voicemail":
+        topic = voicemail_topic(mail, rules)
+        lines.append(f"From the transcript, it sounds like it's about {topic}." if topic
+                     else "I couldn't tell from the transcript what it's about.")
     if private:
         lines.append(PRIVATE_SAYS.get(kind) or PRIVATE_SAYS[
             "screening" if screening else "account" if signs_in(mail, HOLDS_CODE) else "leadership"])
     elif category == "voicemail":
-        lines.append("I can't listen to it. Please play it in info@ and call back if it needs it.")
+        lines.append("Please listen to it in info@ and call them back.")
     elif summary:
         lines.append(_safe(f"{summary} {suggestion}".strip()))
     elif asked:
@@ -286,6 +290,27 @@ def make(category: str, mail: Mail, now: datetime, desk: dict, rules: Rules, *, 
         lines.append("If you'd like to answer them, tell me here what to say and I'll draft it.")
     return "\n".join(lines), {"reply_to": to, "draft": reply, "group": group, "private": private,
                               "sending": sending and not scam}
+
+
+# What a voicemail seems to be about, from words in its transcript. Plain code, so it works for the
+# ones that are never sent to the model. Only these fixed words reach the post.
+VOICEMAIL_TOPICS = {
+    "pastoral": "care",
+    "help": "benevolence (help with money)",
+    "leadership": "a legal or leadership matter",
+    "building": "using the building",
+    "visit": "visiting the church",
+}
+_VISIT = ("church home", "church family", "visit", "visiting", "service time", "service times", "what time")
+
+
+def voicemail_topic(mail: Mail, rules: Rules) -> str:
+    """"" if no words give it away. The phone company's own wording above the transcript is left out."""
+    said = mail.body.lower().rpartition("voicemail transcript")
+    heard = replace(mail, subject="", body=mail.body[-len(said[2]):] if said[1] else mail.body)
+    found = [label for kind, label in VOICEMAIL_TOPICS.items() if mentions_any(
+        heard, kind, _VISIT if kind == "visit" else KEYWORDS.get(kind, ()) + tuple(rules.keywords.get(kind, ())))]
+    return " and ".join(found[:2])
 
 
 def signed(reply: str, desk: dict) -> str:

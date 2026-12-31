@@ -49,16 +49,38 @@ def dmarc_passed(header: str, domain: str) -> bool:
             and verdicts[0][0] == "dmarc=pass" and f"header.from={domain}" in verdicts[0][1:])
 
 
+def relayed_by_google(values: dict[str, list[str]], domain: str) -> bool:
+    """For mail that reached us through the info@ group, which makes DMARC fail on the last hop:
+    did Google itself see DMARC pass when the mail first arrived, and vouch for that record since?
+
+    All three must hold: Google says the ARC chain checks out, every seal in the chain is Google's
+    (anyone can seal a chain under their own domain and claim whatever they like), and the first
+    link's record says DMARC passed for this From domain."""
+    seals = [dict(re.findall(r"(?:^|;)\s*([a-z]+)=\s*([^;\s]*)", v.lower())) for v in values["arc-seal"]]
+    if not seals or any(seal.get("d") != "google.com" for seal in seals):
+        return False
+    if sorted(seal.get("i", "") for seal in seals) != sorted(str(n) for n in range(1, len(seals) + 1)):
+        return False
+    verdict = re.sub(r"\([^()]*\)", " ", values["authentication-results"][0].lower())
+    server, *results = verdict.split(";")
+    if server.strip() != "mx.google.com" or not any(r.split()[:1] == ["arc=pass"] for r in results):
+        return False
+    first = [m.group(1) for v in values["arc-authentication-results"]
+             if (m := re.match(r"(?is)\s*i=1\s*;(.*)", v))]
+    return len(first) == 1 and dmarc_passed(first[0], domain)
+
+
 def genuine(raw: dict, sender: str) -> bool:
     """Is this really from the configured sender? Not spam or trash, one From address that
-    matches, and Google verified that domain (DMARC). Anything unsure is refused and the draft
+    matches, and Google verified that domain (DMARC), either on arrival here or, for mail relayed by
+    the info@ group, when Google first received it. Anything unsure is refused and the draft
     keeps a blank. That includes mail the info@ group rewrote to its own address: the headers
     naming the original sender can be written by anyone, so they are never read."""
     if {"SPAM", "TRASH"} & set(raw.get("labelIds") or []):
         return False
     headers = (raw.get("payload") or {}).get("headers") or []
     values = {name: [h.get("value", "") for h in headers if h.get("name", "").lower() == name]
-              for name in ("from", "authentication-results")}
+              for name in ("from", "authentication-results", "arc-seal", "arc-authentication-results")}
     if len(values["from"]) != 1 or not values["authentication-results"]:
         return False
     addresses = getaddresses(values["from"])
@@ -66,8 +88,9 @@ def genuine(raw: dict, sender: str) -> bool:
         return False
     address = addresses[0][1].lower()
     # The first copy is the one added last, by the receiving side.
-    return _matches(address, sender) and dmarc_passed(values["authentication-results"][0],
-                                                      address.rpartition("@")[2])
+    domain = address.rpartition("@")[2]
+    return _matches(address, sender) and (dmarc_passed(values["authentication-results"][0], domain)
+                                          or relayed_by_google(values, domain))
 
 
 def latest(client: GmailClient, sender: str) -> dict | None:

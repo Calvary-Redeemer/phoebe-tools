@@ -131,6 +131,33 @@ def test_only_a_verified_cfc_email_is_used(raw, ok):
     assert cfc.genuine(raw, "cfc.example") is ok
 
 
+RELAYED = "mx.google.com; arc=pass (i=1 dmarc=pass fromdomain=cfc.example); dmarc=fail header.from=cfc.example"
+FIRST = "i=1; " + PASS
+
+
+def relayed(*, seals=("i=1; cv=none; d=google.com", "i=2; cv=pass; d=google.com"), results=(FIRST,), top=RELAYED):
+    raw = message(From="news@cfc.example", Authentication_Results=top)
+    raw["payload"]["headers"] += [{"name": "ARC-Seal", "value": v} for v in seals]
+    raw["payload"]["headers"] += [{"name": "ARC-Authentication-Results", "value": v} for v in results]
+    return raw
+
+
+@pytest.mark.parametrize("raw,ok", [
+    (relayed(), True),
+    # someone else sealed the chain, so its record is only their word
+    (relayed(seals=("i=1; cv=none; d=evil.example", "i=2; cv=pass; d=google.com")), False),
+    (relayed(seals=()), False),
+    (relayed(seals=("i=2; cv=pass; d=google.com",)), False),
+    (relayed(top="mx.google.com; arc=fail; dmarc=fail header.from=cfc.example"), False),
+    (relayed(top="mx.google.com; spf=pass (arc=pass); dmarc=fail header.from=cfc.example"), False),
+    (relayed(results=("i=1; " + FAIL,)), False),
+    (relayed(results=("i=2; " + PASS, "i=1; " + FAIL)), False),
+    (relayed(results=(FIRST, FIRST)), False),
+])
+def test_cfc_mail_relayed_by_the_group_is_checked_at_its_first_arrival(raw, ok):
+    assert cfc.genuine(raw, "news@cfc.example") is ok
+
+
 def test_planning_center_calendar_is_off_unless_switched_on(tmp_path):
     from servers.pco.body_facts import use_calendar
     path = tmp_path / "c.yaml"

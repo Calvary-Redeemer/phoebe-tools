@@ -53,7 +53,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
                  "grieving", "grief", "divorce", "abuse", "counseling", "counselling",
                  "please pray", "prayer request", "marriage", "depression", "addiction", "relapse", "overdose", "need to talk", "talk with a pastor",
                  "speak with a pastor", "speak to a pastor"),
-    "help": ("financial assistance", "financial help", "help with rent", "help with my rent",
+    "help": ("financial assistance", "financial help", "rental assistance", "rent assistance", "help with rent", "help with my rent",
              "pay my rent", "eviction", "utility bill", "shut off", "gas money", "bus ticket",
              "benevolence", "help paying", "need food", "homeless"),
     "leadership": ("lawsuit", "attorney", "subpoena", "complaint", "police", "insurance claim",
