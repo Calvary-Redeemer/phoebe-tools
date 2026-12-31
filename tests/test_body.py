@@ -147,6 +147,12 @@ def relayed(*, seals=("i=1; cv=none; d=google.com", "i=2; cv=pass; d=google.com"
     # someone else sealed the chain, so its record is only their word
     (relayed(seals=("i=1; cv=none; d=evil.example", "i=2; cv=pass; d=google.com")), False),
     (relayed(seals=()), False),
+    (relayed(seals=("i=1; cv=none; d=evil.example; D=google.com", "i=2; cv=pass; d=google.com")), False),
+    (relayed(seals=("i=1; cv=none; d = evil.example; D=google.com", "i=2; cv=pass; d=google.com")), False),
+    (relayed(seals=("i=1; cv=none; d=evil.example; d=google.com", "i=2; cv=pass; d=google.com")), False),
+    (relayed(top='mx.google.com; spf=pass smtp.mailfrom="a; arc=pass"@evil.example'), False),
+    (relayed(top="mx.google.com; spf=pass (a (b); arc=pass); dmarc=fail header.from=cfc.example"), False),
+    (relayed(top="mx.google.com; arc=fail; arc=pass"), False),
     (relayed(seals=("i=2; cv=pass; d=google.com",)), False),
     (relayed(top="mx.google.com; arc=fail; dmarc=fail header.from=cfc.example"), False),
     (relayed(top="mx.google.com; spf=pass (arc=pass); dmarc=fail header.from=cfc.example"), False),
