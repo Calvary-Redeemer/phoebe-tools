@@ -7,7 +7,7 @@ import pytest
 
 from servers.gmail import desk, drafter, inbox_job
 from servers.gmail.send import GmailSender, NotSent
-from servers.gmail.triage import Rules, read_message
+from servers.gmail.triage import Mail, Rules, read_message
 from shared import approvals
 from tests.test_inbox import NOW, raw
 
@@ -352,3 +352,15 @@ def test_a_mention_of_the_service_is_kept_from_the_model(tmp_path):
     post = run(tmp_path, raw(subject="Fwd", body="Checkr says CONSIDER for Ann"), drafting=never).posts[0][0]
     assert "mentions a background check" in post and "CONSIDER" not in post
     assert "Person" not in post and "p@example.com" not in post and "forward it" not in post
+
+
+@pytest.mark.parametrize("body,topic", [
+    ("Voicemail transcript\n\"Do you offer rental assistance? I'm looking for a new church family.\"",
+     "benevolence (help with money) and visiting the church"),
+    ("Voicemail transcript\n\"My dad is in the hospital.\"", "care"),
+    ("Your provider offers financial help.\nVoicemail transcript\n\"Call me back.\"", ""),
+])
+def test_a_voicemail_topic_comes_from_the_transcript_alone(body, topic):
+    mail = Mail(name="", sender="v@phone.example", subject="New voicemail", body=body, labels=frozenset(),
+                attachments=(), message_id="")
+    assert desk.voicemail_topic(mail, Rules()) == topic
