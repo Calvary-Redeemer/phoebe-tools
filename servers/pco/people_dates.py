@@ -34,15 +34,35 @@ from shared.safe_text import scrub
 KIND = "member_date"
 YES = "white_check_mark"
 OPEN_FOR = timedelta(days=14)
-HOW = ('To fill in a date, reply in this thread with lines like `Joined: Ann Example 3/14/2019` or '
-       '`Ended: Bob Sample 5/1/2024`, then ✅ your reply.')
+HOW = ('If you know one of these dates, just say so here, like "Ann Example joined March 14, 2019" or '
+       '"Bob Sample left May 1, 2024" (one person to a line), then ✅ your message and I\'ll fill it in.')
+_DATE = r"(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})"
+_PLAIN = re.compile(r"(?i)^\s*(.+?)\s+(joined|left|ended)(?:\s+(?:us|the church))?(?:\s+on)?\s*:?\s+" + _DATE + r"\s*[.!]?\s*$")
 _COMMAND = re.compile(r"(?i)^[\s*]*(joined|ended)\b")
+
+
+def read_line(line: str) -> tuple[bool, str, str] | None:
+    """(joined?, name, date as typed) from one line, in either order of words."""
+    line = line.replace("*", "")
+    match = _LINE.match(line)
+    if match:
+        return match.group(1).lower() == "joined", match.group(2).strip(), match.group(3)
+    match = _PLAIN.match(line)
+    if match:
+        return match.group(2).lower() == "joined", match.group(1).strip(), match.group(3)
+    return None
+
+
+def is_dates(text: str) -> bool:
+    return bool(_COMMAND.match(text)) or any(read_line(line) for line in html.unescape(text).splitlines())
+
 _LINE = re.compile(r"(?i)^\s*(joined|ended)\s*:?\s+(.+?)[\s,:\-–]+"
                    r"(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})\s*$")
 _FORMATS = ("%m/%d/%Y", "%Y-%m-%d", "%B %d %Y", "%b %d %Y")
 
 
 def read_date(text: str) -> date | None:
+    text = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", str(text))
     text = " ".join(str(text).replace(",", " ").replace(".", " ").split())
     for fmt in _FORMATS:
         try:
@@ -105,15 +125,15 @@ def fill(text: str, client: PCOClient, rules: PeopleRules, now: datetime) -> lis
     tabs = {str(t.get("id")): t.get("attributes", {}).get("name") for t in extra if t.get("type") == "Tab"}
     said = []
     for line in filter(str.strip, html.unescape(text).splitlines()):
-        match = _LINE.match(line.replace("*", ""))
-        if not match:
-            said.append(f"• Not read: \"{_shown(line)}\". Write it like `Joined: Ann Example 3/14/2019`.")
+        read = read_line(line)
+        if not read:
+            said.append(f"• I couldn't follow \"{_shown(line)}\". Say it like \"Ann Example joined March 14, 2019\".")
             continue
-        joined = match.group(1).lower() == "joined"
-        name, day = match.group(2).strip(), read_date(match.group(3))
+        joined, name, typed = read
+        day = read_date(typed)
         label = rules.join_date_field if joined else rules.end_date_field
         if day is None or not date(1900, 1, 1) <= day <= now.date():
-            said.append(f"• Not set for {_shown(name)}: \"{_shown(match.group(3))}\" isn't a date that has happened.")
+            said.append(f"• Not set for {_shown(name)}: \"{_shown(typed)}\" isn't a date that has happened.")
             continue
         found = _matches(name, missing.no_join_date if joined else missing.no_end_date)
         if len(found) != 1:
@@ -151,7 +171,7 @@ def apply(state: Path, now: datetime, rules: PeopleRules, config: approvals.Conf
                 continue
             for reply in slack.thread(item["channel"], item["ts"])[1:]:
                 ts, text = str(reply.get("ts")), str(reply.get("text") or "")
-                if ts in item["done"] or reply.get("user") == config.bot_user or not _COMMAND.match(text):
+                if ts in item["done"] or reply.get("user") == config.bot_user or not is_dates(text):
                     continue
                 by = [u for r in reply.get("reactions") or [] if r.get("name") == YES for u in r.get("users") or []
                       if u != config.bot_user and (config.approvers is None or u in config.approvers)]

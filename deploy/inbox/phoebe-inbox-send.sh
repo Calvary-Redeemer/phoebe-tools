@@ -9,7 +9,7 @@ errs=$(mktemp 2>/dev/null || echo /tmp/phoebe-inbox-send.err)
 marker=$STATE/inbox_desk/last-problem
 if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp LANG=C.UTF-8 PYTHONIOENCODING=utf-8 \
   PYTHONPATH=/opt/tools PHOEBE_STATE_DIR="$STATE" APPROVALS_CONFIG_FILE="$STATE/conventions.yaml" \
-  SLACK_ENV_FILE=/opt/data/.env GMAIL_TOKEN_FILE=/opt/secrets/gmail.token \
+  SLACK_ENV_FILE=/opt/data/.env MODEL_ENV_FILE=/opt/data/.env GMAIL_TOKEN_FILE=/opt/secrets/gmail.token \
   GMAIL_SEND_TOKEN_FILE=/opt/secrets/gmail-send.token "$PY" -m servers.gmail.desk 2>"$errs"; then
   rm -f "$marker"
 else

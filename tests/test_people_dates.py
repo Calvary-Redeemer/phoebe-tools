@@ -79,7 +79,7 @@ def test_fills_blank_dates_in_the_fields_own_style():
     ("Joined: Cy Twin 3/1/2020", "more than one"),
     ("Joined: Ann Example 3/1/2030", "isn't a date that has happened"),
     ("Joined: Ann Example 13/45/2020", "isn't a date that has happened"),
-    ("Joined Ann Example last spring", "Not read"),
+    ("Joined Ann Example last spring", "couldn't follow"),
 ])
 def test_anything_unsure_is_left_alone(line, why):
     planning = Planning()
@@ -171,3 +171,9 @@ def test_phoebe_posts_the_list_herself_only_when_dates_are_on(tmp_path, monkeypa
     assert people_job.post_for_dates(post, slack=slack, now=NOW) is True
     assert people_dates.HOW in slack.posts[0]
     assert (tmp_path / "people_dates" / "1800000000_000100.json").exists()
+
+
+def test_ordinary_sentences_are_read():
+    assert people_dates.read_line("Ann Example joined March 14, 2019") == (True, "Ann Example", "March 14, 2019")
+    assert people_dates.read_line("Bob Sample left us on 5/1/2024.") == (False, "Bob Sample", "5/1/2024")
+    assert not people_dates.is_dates("Thanks, I'll look tomorrow")
