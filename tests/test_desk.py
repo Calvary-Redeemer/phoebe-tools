@@ -361,5 +361,6 @@ def test_a_mention_of_the_service_is_kept_from_the_model(tmp_path):
     ("Your provider offers financial help.\nVoicemail transcript\n\"Call me back.\"", ""),
 ])
 def test_a_voicemail_topic_comes_from_the_transcript_alone(body, topic):
-    mail = Mail(name="", sender="v@phone.example", subject="New voicemail", body=body)
+    mail = Mail(name="", sender="v@phone.example", subject="New voicemail", body=body, labels=frozenset(),
+                attachments=(), message_id="")
     assert desk.voicemail_topic(mail, Rules()) == topic
